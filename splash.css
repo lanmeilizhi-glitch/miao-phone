@@ -1,0 +1,102 @@
+/* ===== 开屏动画 · Mi'ao Phone（猫头描线版）=====
+   一条猫头轮廓自左向右"描"出来（stroke-dashoffset）→ 五官淡入 →
+   下方爪印一路走出来 → 字母随描线进度逐字浮现 → 4.5s 整层淡出并移出布局。 */
+
+#boot-splash {
+  position: fixed; inset: 0; z-index: 999999;     /* 层级极高，盖住所有页面 */
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  background: #f7f5f0;                            /* 不透明实色，完全盖住底下的锁屏 */
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity .6s ease;
+}
+/* 淡出：opacity 0 后再移出布局（display:none），真正露出主界面 */
+#boot-splash.is-out { opacity: 0; pointer-events: none; }
+#boot-splash.is-gone { display: none; }
+
+/* —— 锁屏初始隐藏 ——
+   开屏动画期间锁屏必须绝对不可见（只靠 opacity 仍会闪一下，所以直接移出布局）。
+   开屏结束时 splash.js 移除本类并写上行内 display:flex 把它点亮。 */
+#lock-screen.boot-hidden { display: none !important; }
+
+/* 舞台：猫头居中，爪印在猫头下方一行 */
+.bs-stage {
+  position: relative; width: 100%; height: 250px;
+  display: flex; align-items: flex-start; justify-content: center;
+}
+
+/* —— 猫头轮廓：固定宽度居中，靠 stroke-dashoffset 自左向右描出 —— */
+/* viewBox 与 splash.js 里 HEAD_PTS 的坐标范围对应（x 6~94, y 17.5~90） */
+.bs-line {
+  position: relative; top: 6px; height: auto;
+  width: 210px; max-width: 62vw; color: #5d4037;    /* 深咖线条；固定宽度避免窄屏撑满舞台 */
+}
+.bs-line-path {
+  fill: none; stroke: currentColor; stroke-width: 2.6;
+  stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1; stroke-dashoffset: 1;       /* JS 会写入真实路径长度 */
+}
+/* 描线时长由 --bs-draw 控制：JS 会按同一时长算出逐字浮现时间 */
+.bs-line.is-drawing .bs-line-path {
+  animation: bsDraw var(--bs-draw, 3s) linear forwards;
+}
+@keyframes bsDraw { to { stroke-dashoffset: 0; } }
+
+/* 五官细节：轮廓描到后期才淡入，不做描线，避免画面变乱 */
+.bs-face { opacity: 0; }
+.bs-line.is-drawing .bs-face { animation: bsFaceIn .7s ease-out 2.1s forwards; }
+@keyframes bsFaceIn { to { opacity: 1; } }
+
+/* 五官：logo 风统一线宽，只有鼻子是实心块 */
+.bs-mouth, .bs-whisker {
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.bs-whisker { stroke-width: 1.3; opacity: .45; }    /* 胡须退到背景，不抢主体 */
+.bs-nose { fill: currentColor; stroke: none; opacity: .9; }
+
+/* —— 爪印：猫头下方从左往右一路走出来，JS 定时生成并定时 remove —— */
+.bs-paw {
+  position: absolute; bottom: 14px; width: 15px; height: 15px;
+  transform: translate(-50%, 0) rotate(var(--rot, 0deg)) scale(.5);
+  opacity: 0; color: rgba(93, 64, 55, .34);       /* 极小灰色猫爪 */
+  animation: bsPawIn .3s ease-out forwards, bsPawFade 1.5s ease-in .5s forwards;
+  pointer-events: none;
+}
+@keyframes bsPawIn { to { opacity: 1; transform: translate(-50%, 0) rotate(var(--rot, 0deg)) scale(1); } }
+@keyframes bsPawFade { to { opacity: 0; } }
+
+/* —— 文字：逐字浮现，每个字母的延迟由 JS 按描线进度算出 ——
+   所以字母是跟着描线节奏自左往右一起出现的，而不是描完才揭字 */
+.bs-brand {
+  position: relative; margin-top: 4px;
+  font-family: "Caveat", "Segoe Script", cursive;
+  font-size: 52px; font-weight: 600; line-height: 1.1;
+  color: #5d4037;                                  /* 深咖色 */
+  letter-spacing: 1px; white-space: nowrap;
+}
+.bs-brand-char {
+  display: inline-block;
+  opacity: 0; transform: translateY(14px);
+  transition: opacity .42s ease, transform .42s cubic-bezier(.25, .8, .35, 1);
+}
+.bs-brand-char[data-on] { opacity: 1; transform: none; }
+
+.bs-sub {
+  margin-top: 2px; font-size: 11px; letter-spacing: 5px;
+  color: rgba(93, 64, 55, .5); opacity: 0;
+  transition: opacity .5s ease;
+}
+/* 最后一个字母浮现后再出现副标题 */
+.bs-brand.is-complete ~ .bs-sub { opacity: 1; }
+
+/* 窄屏（<360px）缩小一点，保证猫头和字都不出屏 */
+@media (max-width: 360px) {
+  .bs-brand { font-size: 42px; }
+  .bs-stage { height: 215px; }
+  .bs-line { width: 170px; }
+  .bs-paw { width: 13px; height: 13px; }
+}
+
+/* 文件末尾的重复声明已合并到顶部（z-index 999999 + 不透明背景） */

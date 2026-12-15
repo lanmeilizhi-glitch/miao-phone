@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="zh-CN">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F5F0">
+  <!-- PWA：可安装到主屏幕并全屏运行 -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="咪嗷机">
+  <title>咪嗷机 · 虚拟伴侣</title>
+  <!-- 手写体（Caveat）：联网时取 Google Fonts，离线时自动回退到系统 cursive -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&amp;display=swap">
+  <link rel="stylesheet" href="style.css">
+  <!-- 开屏动画样式（小猫走出 + 爪印 + Mi'ao Phone） -->
+  <link rel="stylesheet" href="splash.css">
+  <!-- Supabase 客户端（邮箱+密码 注册/登录门禁） -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+ </head>
+ <body data-locked="1">
+  <!-- ==================== 开屏动画层（静态占位） ====================
+       必须放在 <body> 的第一个子节点，比锁屏和任何页面代码都靠前：
+       浏览器解析到 body 开头就把它画出来，避免解析到锁屏时先闪一帧。
+       内部动画节点仍由 splash.js 填充；这里只负责“第一帧就有一层不透明底”。 -->
+  <div id="boot-splash" aria-hidden="true"></div>
+  <!-- ==================== 登录门禁（全屏，未登录时盖住一切） ====================
+       极简燕麦风 + 居中毛玻璃卡片；由 auth.js 控制显示/隐藏，默认可见。 -->
+  <div id="auth-screen" aria-hidden="false">
+   <div class="auth-card">
+    <div class="auth-brand">
+     <svg class="auth-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 10 5 4l4 3h6l4-3 1 6v4a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6z" /> <circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /><path d="M11 15h2" />
+     </svg>
+     <h1 class="auth-title">咪嗷机</h1>
+     <p class="auth-sub">登录后回到你的小猫身边</p>
+    </div>
+    <label class="auth-field"> <span class="auth-label">邮箱</span> <input class="auth-input" id="auth-email" type="email" inputmode="email" autocomplete="username" placeholder="you@example.com"> </label> <label class="auth-field"> <span class="auth-label">密码</span> <input class="auth-input" id="auth-password" type="password" autocomplete="current-password" placeholder="至少 6 位"> </label>
+    <div class="auth-actions">
+     <button class="auth-btn auth-btn-primary" id="auth-login" type="button">登录</button>
+     <button class="auth-btn auth-btn-ghost" id="auth-signup" type="button">注册</button>
+    </div>
+    <div class="auth-note" id="auth-note" hidden></div>
+    <div id="auth-error" hidden></div>
+   </div>
+  </div>
+  <!-- SVG 图标精灵（无 emoji，全部矢量） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+   <defs>
+    <symbol id="i-chat" viewBox="0 0 24 24">
+     <path d="M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 4v-4H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+    </symbol>
+    <symbol id="i-moments" viewBox="0 0 24 24">
+     <rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" />
+    </symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24">
+     <circle cx="12" cy="12" r="3.2" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" />
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+     <rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </symbol>
+    <symbol id="i-card" viewBox="0 0 24 24">
+     <rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="8.5" cy="11" r="2" /><path d="M13 10h5M13 13h5M6 16c.8-1.4 4.2-1.4 5 0" />
+    </symbol>
+    <symbol id="i-album" viewBox="0 0 24 24">
+     <rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9" r="1.6" /><path d="m4 18 5-5 4 4 3-3 4 4" />
+    </symbol>
+    <!-- 生图：画框 + 魔棒星星 -->
+    <symbol id="i-imagegen" viewBox="0 0 24 24">
+     <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m5 16 4-4 3 3 3-3 4 4" /><circle cx="8.5" cy="9" r="1.4" /><path d="M17 3v3M15.5 4.5h3" />
+    </symbol>
+    <symbol id="i-call" viewBox="0 0 24 24">
+     <path d="M6 3h3l2 5-2.5 1.5a12 12 0 0 0 6 6L16 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z" />
+    </symbol>
+    <symbol id="i-note" viewBox="0 0 24 24">
+     <path d="M5 3h9l5 5v13H5z" /><path d="M14 3v5h5M8 13h8M8 17h6" />
+    </symbol>
+    <symbol id="i-code" viewBox="0 0 24 24">
+     <path d="M9 7l-5 5 5 5M15 7l5 5-5 5" />
+    </symbol>
+    <symbol id="i-guide" viewBox="0 0 24 24">
+     <path d="M4 15.5V7.4C4 4.4 6.4 2 9.4 2h5.2C17.6 2 20 4.4 20 7.4v5.2c0 3-2.4 5.4-5.4 5.4H9.6L4 21.4z" /> <path d="M8.4 8.6h.01M15.6 8.6h.01" /> <path d="M9.2 12.4c1.8 1.5 3.8 1.5 5.6 0" />
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+     <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /><path d="M10 11v6M14 11v6" />
+    </symbol>
+    <symbol id="i-heartnote" viewBox="0 0 24 24">
+     <path d="M21.5 3.2 2.6 10.4l6.5 2.6 2.6 6.5z" /><path d="M21.5 3.2 9.1 13" /> <path d="M18.4 15.1c.9-1 2.6-.3 2.6 1 0 1.2-1.7 2.3-2.6 3-.9-.7-2.6-1.8-2.6-3 0-1.3 1.7-2 2.6-1z" />
+    </symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24">
+     <path d="M12 4a4 4 0 0 0-4 4 3 3 0 0 0-1 5.8V17a3 3 0 0 0 5 2 3 3 0 0 0 5-2v-3.2A3 3 0 0 0 16 8a4 4 0 0 0-4-4z" />
+    </symbol>
+    <symbol id="i-persona" viewBox="0 0 24 24">
+     <circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+    </symbol>
+    <symbol id="i-worldbook" viewBox="0 0 24 24">
+     <path d="M4 5a2 2 0 0 1 2-2h6v18H6a2 2 0 0 0-2 2z" /><path d="M20 5a2 2 0 0 0-2-2h-6v18h6a2 2 0 0 1 2 2z" />
+    </symbol>
+    <symbol id="i-api" viewBox="0 0 24 24">
+     <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13 6l-2 12" />
+    </symbol>
+    <symbol id="i-backup" viewBox="0 0 24 24">
+     <path d="M12 3v11m0 0 4-4m-4 4-4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24">
+     <path d="M12 5v14M5 12h14" />
+    </symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24">
+     <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" />
+    </symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24">
+     <path d="M4 20h4L19 9a2 2 0 0 0-3-3L5 17z" />
+    </symbol>
+    <!-- 桌面图标自定义：小画笔（编辑模式下图标右上角） -->
+    <symbol id="i-pen" viewBox="0 0 24 24">
+     <path d="M4 19l3.5-.8L19 6.7a2 2 0 0 0-2.8-2.8L4.8 15.5 4 19z" /> <path d="M14.6 5.4 18.6 9.4" />
+    </symbol>
+    <symbol id="i-back" viewBox="0 0 24 24">
+     <path d="M15 5l-7 7 7 7" />
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+     <path d="M6 6l12 12M18 6 6 18" />
+    </symbol>
+    <symbol id="i-del" viewBox="0 0 24 24">
+     <path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9L3 12zM17 9l-5 6M12 9l5 6" />
+    </symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24">
+     <path d="M12 20s-7-4.6-9.3-9A5 5 0 0 1 12 6a5 5 0 0 1 9.3 5c-2.3 4.4-9.3 9-9.3 9z" />
+    </symbol>
+    <symbol id="i-send" viewBox="0 0 24 24">
+     <path d="M4 12 20 4l-6 16-3-6z" />
+    </symbol>
+    <symbol id="i-phone-on" viewBox="0 0 24 24">
+     <path d="M6 3h3l2 5-2.5 1.5a12 12 0 0 0 6 6L16 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z" />
+    </symbol>
+    <symbol id="i-phone-off" viewBox="0 0 24 24">
+     <path d="M6 3h3l2 5-2.5 1.5a12 12 0 0 0 6 6L16 13l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z" /><path d="m3 3 18 18" />
+    </symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24">
+     <path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z" /><circle cx="12" cy="10" r="2.5" />
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+     <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 20h14" />
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24">
+     <path d="M12 21V10m0 0 4 4m-4-4-4 4M5 4h14" />
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24">
+     <path d="M7 4v16l13-8z" />
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+     <circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" />
+    </symbol>
+    <symbol id="i-chat-talk" viewBox="0 0 24 24">
+     <path d="M4 5.5h11a2.5 2.5 0 0 1 2.5 2.5v4A2.5 2.5 0 0 1 15 14.5H9L5 17.5v-3H4a2.5 2.5 0 0 1-2.5-2.5V8A2.5 2.5 0 0 1 4 5.5z" transform="translate(1 1)" /><path d="M8 9h6M8 11.5h4" /><path d="M18 8.5h2.5A1.5 1.5 0 0 1 22 10v4a1.5 1.5 0 0 1-1.5 1.5H19v2.6l-2.6-2.6h-2.2" />
+    </symbol>
+    <symbol id="i-translate" viewBox="0 0 24 24">
+     <path d="M3 5.5h8M7 3.5v2M9.5 5.5c-.4 3.6-2.9 6.4-6 7.5M5 9.5c1 2 2.9 3.4 5 4" /><path d="M12.5 20.5l4-9 4 9M14.4 17.2h4.9" />
+    </symbol>
+    <symbol id="i-shelf" viewBox="0 0 24 24">
+     <path d="M4 4.5h16M4 11.5h16M4 18.5h16" /><path d="M7 4.5v7M12 4.5v7M17 4.5v7" />
+    </symbol>
+    <symbol id="i-cat" viewBox="0 0 24 24">
+     <path d="M4 10 5 4l4 3h6l4-3 1 6v4a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6z" /><circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /><path d="M11 15h2" />
+    </symbol>
+    <symbol id="i-pet" viewBox="0 0 24 24">
+     <path d="M7 17c-2.2 0-4-1.6-4-3.6C3 10.9 6.6 8 12 8s9 2.9 9 5.4c0 2-1.8 3.6-4 3.6z" /><circle cx="8.5" cy="13" r="1" /><circle cx="15.5" cy="13" r="1" /><path d="M10.5 15.5h3M5 8 4 4l3.4 2M19 8l1-4-3.4 2" />
+    </symbol>
+    <symbol id="i-scratch" viewBox="0 0 24 24">
+     <rect x="3" y="4.5" width="18" height="15" rx="3.5" /><path d="M3 9.5h18" /><path d="M7.5 13.5h3.5" /><path d="M17.6 11.2c1.1.5 1.3 1.7.4 2.5l-4.2 3.9-2.5-.7.5-2.4 4-3.5c.5-.4 1.2-.2 1.8.2z" />
+    </symbol>
+    <symbol id="i-widget" viewBox="0 0 24 24">
+     <rect x="3" y="3" width="10" height="10" rx="3" /><rect x="15.5" y="3" width="5.5" height="5.5" rx="2" /><rect x="15.5" y="10.5" width="5.5" height="5.5" rx="2" /><rect x="3" y="15.5" width="18" height="5.5" rx="2.5" />
+    </symbol>
+    <symbol id="i-screen-add" viewBox="0 0 24 24">
+     <rect x="3" y="4" width="12" height="16" rx="2.5" /><path d="M19 9v6M16 12h6" />
+    </symbol>
+    <symbol id="i-diary" viewBox="0 0 24 24">
+     <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z" /><path d="M5 17.5A2.5 2.5 0 0 1 7.5 15H19" /><path d="M9 8h6M9 11h4" />
+    </symbol>
+    <symbol id="i-quill" viewBox="0 0 24 24">
+     <path d="M20 3c-6 1.5-10 5.5-11.5 10.5L7 19l5.5-1.5C17.5 16 21.5 12 23 6z" transform="translate(-1 0)" /><path d="M7 19 4 22" /><path d="M12.5 10.5 17 6" />
+    </symbol>
+    <symbol id="i-voice" viewBox="0 0 24 24">
+     <rect x="9" y="2.5" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3.5M8.5 21.5h7" />
+    </symbol>
+    <symbol id="i-more" viewBox="0 0 24 24">
+     <circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" />
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24">
+     <circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" />
+    </symbol>
+    <symbol id="i-sticker" viewBox="0 0 24 24">
+     <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9L14.5 20h-8A2.5 2.5 0 0 1 4 17.5z" /><path d="M20 14.5h-3a2.5 2.5 0 0 0-2.5 2.5V20" /><circle cx="9" cy="10" r="1" /><circle cx="15" cy="10" r="1" /><path d="M9 13.5c1.8 1.2 4.2 1.2 6 0" />
+    </symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24">
+     <rect x="2.5" y="6" width="19" height="12" rx="2.5" /><path d="M6 9.5h.01M9.5 9.5h.01M13 9.5h.01M16.5 9.5h.01M6 12.8h.01M9.5 12.8h.01M13 12.8h.01M16.5 12.8h.01M8 15.6h8" />
+    </symbol>
+    <symbol id="i-image" viewBox="0 0 24 24">
+     <rect x="3" y="4.5" width="18" height="15" rx="3" /><circle cx="8.5" cy="10" r="1.6" /><path d="M4 17l4.8-4.6 3.4 3.2 3-2.8L20 17" />
+    </symbol>
+    <!-- 聊天“+”功能栏：拍摄 / 视频通话 / 红包 / 礼物 / 转账 / 收藏 -->
+    <symbol id="i-camera" viewBox="0 0 24 24">
+     <path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="3.6" />
+    </symbol>
+    <symbol id="i-video" viewBox="0 0 24 24">
+     <rect x="3" y="6" width="12" height="12" rx="2.5" /><path d="M15 10.5 21 7v10l-6-3.5z" />
+    </symbol>
+    <symbol id="i-redpacket" viewBox="0 0 24 24">
+     <rect x="4" y="3" width="16" height="18" rx="2.5" /><path d="M4 8c2.8 2.4 5.2 3.6 8 3.6S17.2 10.4 20 8" /><circle cx="12" cy="13.6" r="2.2" /><path d="M12 11.4v4.4" />
+    </symbol>
+    <symbol id="i-gift" viewBox="0 0 24 24">
+     <rect x="3.5" y="9" width="17" height="11" rx="2" /><path d="M3.5 13h17M12 9v11" /><path d="M12 9c-3.6 0-5-1-5-2.6C7 5 8 4.2 9 4.6 10.6 5.2 12 9 12 9zM12 9c3.6 0 5-1 5-2.6C17 5 16 4.2 15 4.6 13.4 5.2 12 9 12 9z" />
+    </symbol>
+    <symbol id="i-transfer" viewBox="0 0 24 24">
+     <path d="M4 8h13l-3-3M20 16H7l3 3" />
+    </symbol>
+    <!-- 咪嗷物流：快递箱 + 胶带 -->
+    <symbol id="i-express" viewBox="0 0 24 24">
+     <path d="M3.5 7.5 12 4l8.5 3.5v9L12 20l-8.5-3.5z" /><path d="M3.5 7.5 12 11l8.5-3.5M12 11v9" /><path d="M7.6 5.8 16.2 9.3" />
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+     <path d="M20 12a8 8 0 1 1-2.6-5.9" /><path d="M20 4v4h-4" />
+    </symbol>
+    <symbol id="i-star" viewBox="0 0 24 24">
+     <path d="M12 3.5l2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8-5.4 2.8 1-6L3.3 9.9l6-.9z" />
+    </symbol>
+    <!-- 咪嗷健康：体重秤 + 水杯 -->
+    <symbol id="i-health" viewBox="0 0 24 24">
+     <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" /><path d="M8.5 15.5a3.5 3.5 0 0 1 7 0" /><path d="M12 15.5 14.2 11" /><path d="M7 8.2h2M15 8.2h2" />
+    </symbol>
+    <!-- 咪嗷金库：钱包（卡包 + 卡扣） -->
+    <symbol id="i-vault" viewBox="0 0 24 24">
+     <rect x="3.2" y="6" width="17.6" height="13" rx="3.6" /><path d="M6.6 6.2 15 4.4a1.6 1.6 0 0 1 1.9 1.2l.5 2" /><path d="M14.4 12.5h3.2" /><circle cx="11.4" cy="12.5" r="1.5" />
+    </symbol>
+    <!-- 查手机：手机线框 + 机身内小锁（极简，无 emoji） -->
+    <symbol id="i-phonecheck" viewBox="0 0 24 24">
+     <rect x="6.5" y="2.6" width="11" height="18.8" rx="2.8" /><path d="M10.6 5.2h2.8" /> <rect x="10.2" y="11.4" width="3.6" height="3" rx="0.9" /><path d="M11.1 11.4v-1a.9 .9 0 0 1 1.8 0v1" />
+    </symbol>
+    <!-- 桌面收纳文件夹 -->
+    <symbol id="i-folder" viewBox="0 0 24 24">
+     <path d="M3 7.5A2 2 0 0 1 5 5.5h3.6l1.8 2H19a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </symbol>
+    <!-- 收纳盒：开口盒子 + 向上箭头（收起 / 放回） -->
+    <symbol id="i-tray" viewBox="0 0 24 24">
+     <path d="M3.5 13.5 6 6.5h12l2.5 7" /><path d="M3.5 13.5h4.2l1 2.2h6.6l1-2.2h4.2v4.3a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z" /><path d="M12 10.6V3.9" /><path d="M9.4 6.3 12 3.7l2.6 2.6" />
+    </symbol>
+    <symbol id="i-cup" viewBox="0 0 24 24">
+     <path d="M6 5h11l-1 13a2 2 0 0 1-2 1.8H9A2 2 0 0 1 7 18.2z" /><path d="M17 8.5h1.6A2.4 2.4 0 0 1 21 11v1.5a2.4 2.4 0 0 1-2.4 2.4H16.6" /><path d="M7.4 12.6c2 1.4 4 1.4 6.2 0" />
+    </symbol>
+    <!-- 选中对勾（主题面板等） -->
+    <symbol id="i-check" viewBox="0 0 24 24">
+     <path d="M5 12.5 10 17.5 19 7" />
+    </symbol>
+    <!-- 聊天页“···”菜单：更换头像（人像 + 右上小相机） -->
+    <symbol id="i-avatar-edit" viewBox="0 0 24 24">
+     <circle cx="10" cy="8.5" r="3.6" /> <path d="M3.6 20c.7-3.6 3.3-5.6 6.4-5.6 1.2 0 2.3.3 3.2.8" /> <rect x="14" y="13.6" width="7.4" height="5.8" rx="1.6" /> <path d="M16.1 13.6l.8-1.5h2.2l.8 1.5" /> <circle cx="17.7" cy="16.5" r="1.5" />
+    </symbol>
+    <!-- 聊天页“···”菜单：进入下一级（细箭头） -->
+    <!-- 情侣空间：首页 / 日历 / 心愿单 -->
+    <symbol id="i-home" viewBox="0 0 24 24">
+     <path d="M4 11 12 4l8 7v8a1.5 1.5 0 0 1-1.5 1.5H14v-6h-4v6H5.5A1.5 1.5 0 0 1 4 19z" />
+    </symbol>
+    <!-- 《家》App：房子 + 爱心（与情侣空间的纯房子图标区分）-->
+    <symbol id="i-house-heart" viewBox="0 0 24 24">
+     <path d="M3.4 11.2 12 4.2l8.6 7" /><path d="M5.6 9.8V19a1.4 1.4 0 0 0 1.4 1.4h10a1.4 1.4 0 0 0 1.4-1.4V9.8" /> <path d="M12 17.1c-2.1-1.4-3.1-2.4-3.1-3.6 0-1 .8-1.7 1.6-1.7.6 0 1.1.3 1.5.9.4-.6.9-.9 1.5-.9.8 0 1.6.7 1.6 1.7 0 1.2-1 2.2-3.1 3.6z" />
+    </symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24">
+     <rect x="3.5" y="5" width="17" height="15" rx="2.5" /><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3" /><path d="M7.5 13h3M13.5 13h3M7.5 16.5h3" />
+    </symbol>
+    <symbol id="i-wish" viewBox="0 0 24 24">
+     <path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z" /><path d="M18.6 3.2c.7-.8 2-.3 2 .7s-1.3 1.7-2 2.3c-.7-.6-2-1.3-2-2.3s1.3-1.5 2-.7z" />
+    </symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24">
+     <path d="M9.5 5.5 16 12l-6.5 6.5" />
+    </symbol>
+    <!-- 查手机桌面：浏览器（地球经线）/ 微信（聊天气泡）/ 相册 / 备忘录 复用已有图标 -->
+    <symbol id="i-pc-browser" viewBox="0 0 24 24">
+     <circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17" /><path d="M12 3.5c2.4 2.4 3.6 5.3 3.6 8.5S14.4 18.1 12 20.5c-2.4-2.4-3.6-5.3-3.6-8.5S9.6 5.9 12 3.5z" />
+    </symbol>
+    <symbol id="i-pc-chat" viewBox="0 0 24 24">
+     <path d="M4 5.5h16a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H10l-4.5 4v-4H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z" /><path d="M8 9.5h8M8 12.5h5" />
+    </symbol>
+    <!-- 查手机桌面（奶油风）：外卖 / 音乐 / 购物 / 相机 / 时钟 / Home 键 -->
+    <symbol id="i-pc-food" viewBox="0 0 24 24">
+     <path d="M4 11h13a3 3 0 0 1-3 3.6h-7A3 3 0 0 1 4 11z" /><path d="M3.4 16.6h15" /><path d="M8 8.4c0-1.2 1.4-1.2 1.4-2.4M12 8.4c0-1.2 1.4-1.2 1.4-2.4" /><path d="M19.4 4.6v15" />
+    </symbol>
+    <symbol id="i-pc-music" viewBox="0 0 24 24">
+     <path d="M9.5 17.2V6.6l9-1.9v10.4" /><circle cx="7.2" cy="17.4" r="2.3" /><circle cx="16.2" cy="15.2" r="2.3" />
+    </symbol>
+    <symbol id="i-pc-shop" viewBox="0 0 24 24">
+     <path d="M5.5 8h13l-1.1 11.2a1.4 1.4 0 0 1-1.4 1.3H8a1.4 1.4 0 0 1-1.4-1.3z" /><path d="M9 8V6.4a3 3 0 0 1 6 0V8" />
+    </symbol>
+    <symbol id="i-pc-camera" viewBox="0 0 24 24">
+     <path d="M3.5 8.6A2 2 0 0 1 5.5 6.6h1.8l1.3-2h6.8l1.3 2h1.8a2 2 0 0 1 2 2v8.2a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /><circle cx="12" cy="12.6" r="3.4" />
+    </symbol>
+    <symbol id="i-pc-alarm" viewBox="0 0 24 24">
+     <circle cx="12" cy="13" r="7.6" /><path d="M12 9.4V13l2.6 1.6" /><path d="M5.2 4.4 3.2 6.4M18.8 4.4l2 2" />
+    </symbol>
+    <symbol id="i-pc-home" viewBox="0 0 24 24">
+     <rect x="3.5" y="3.5" width="17" height="17" rx="5" /><path d="M9.5 12h5" />
+    </symbol>
+    <!-- 咪嗷游戏厅：三个游戏手柄轮盘（极简线条，无 Emoji） -->
+    <symbol id="i-gamecenter" viewBox="0 0 24 24">
+     <circle cx="12" cy="12" r="8.6" /><circle cx="12" cy="12" r="2.6" /> <path d="M12 3.4v3.4M12 17.2v3.4M3.4 12h3.4M17.2 12h3.4" />
+    </symbol>
+    <!-- 专属卡包：卡包 + 露出一角的卡（极简线条，无 Emoji） -->
+    <symbol id="i-cardcase" viewBox="0 0 24 24">
+     <rect x="3.2" y="7.6" width="17.6" height="12.4" rx="3.4" /> <path d="M6.6 7.8 14.4 5a1.5 1.5 0 0 1 1.9 1.1l.7 2.3" /> <path d="M7 13.6h6" /> <circle cx="16.4" cy="13.6" r="1.4" />
+    </symbol>
+   </defs>
+  </svg>
+  <!-- 状态栏 -->
+  <header class="status-bar">
+   <span id="status-clock" class="sb-clock">--:--</span>
+   <div class="dynamic-island" id="dynamic-island">
+    <span class="di-text" id="di-text"></span>
+   </div>
+   <span class="sb-right"> <!-- iOS 同款信号：四格圆角柱 --> 
+    <svg class="sb-ico sb-signal" id="sb-signal" viewBox="0 0 20 13" aria-hidden="true">
+     <rect class="sb-bar" x="0" y="8.5" width="3" height="4.5" rx="1.2" /> <rect class="sb-bar" x="4.7" y="6" width="3" height="7" rx="1.2" /> <rect class="sb-bar" x="9.4" y="3.4" width="3" height="9.6" rx="1.2" /> <rect class="sb-bar" x="14.1" y="0.8" width="3" height="12.2" rx="1.2" />
+    </svg> 
+    <!-- iOS 同款 WiFi：扇形三段 + 圆点 --> 
+    <svg class="sb-ico sb-wifi" id="sb-wifi" viewBox="0 0 20 14" aria-hidden="true">
+     <path d="M10 12.6 7.9 10.2a3.2 3.2 0 0 1 4.2 0z" /> <path d="M10 5.9c-1.9 0-3.6.7-4.9 1.9l1.3 1.4A5.4 5.4 0 0 1 10 7.6c1.3 0 2.5.5 3.6 1.6l1.3-1.4A7.1 7.1 0 0 0 10 5.9z" /> <path d="M10 2.1C7 2.1 4.3 3.2 2.1 5.2l1.3 1.4A10.3 10.3 0 0 1 10 3.8c2.6 0 5 .9 6.6 2.8l1.3-1.4A11.9 11.9 0 0 0 10 2.1z" />
+    </svg> 
+    <!-- iOS 同款电池：外壳 + 帽 + 填充 + 数字 --> <span class="sb-battery"> 
+     <svg class="sb-bat-shell" viewBox="0 0 27 13" aria-hidden="true">
+      <rect x="0.6" y="0.6" width="22.8" height="11.8" rx="3.4" /> <path d="M24.6 4.6c1.2.4 1.8 1.1 1.8 1.9s-.6 1.5-1.8 1.9z" />
+     </svg> 
+     <i id="sb-battery-fill"></i> <b id="sb-battery-num">--</b> 
+    </span> </span>
+  </header>
+  <!-- 锁屏：初始绝对不可见（.boot-hidden 强制 display:none），
+       等开屏动画淡出时由 splash.js 显式点亮，避免开屏前闪现锁屏 -->
+  <section id="lock-screen" class="lock-screen boot-hidden">
+   <div class="lock-time" id="lock-time">--:--</div>
+   <div class="lock-date" id="lock-date"></div>
+   <div class="lock-quote" id="lock-quote"></div>
+   <div class="lock-hint">
+    <svg class="ico">
+     <use href="#i-lock" />
+    </svg>
+    <span>点击任意处进入桌面</span>
+   </div>
+  </section>
+  <!-- 桌面（可左右滑动两屏） -->
+  <main id="home-screen" class="home-screen hidden">
+   <div class="home-pager" id="home-pager">
+    <div class="home-page">
+     <div id="widget-clock" class="widget-clock"></div>
+     <!-- 双人猫猫异形名片：.pc-heads 必须是 #profile-card 的兄弟节点，
+          因为卡片 overflow:hidden 会剪掉探出的半截头像；耳朵用内联 SVG 画圆角三角 -->
+     <div class="pc-stage">
+      <!-- 顶部双人头像：绝对定位在卡片上方，下缘叠进卡片形成立体突出 -->
+      <div class="pc-heads">
+       <div class="pc-head">
+        <!-- 外耳：圆角三角；内耳同形状缩小一圈浅粉，根部被头像盖住 -->
+        <svg class="pc-ear pc-ear-l" viewBox="0 0 34 34" aria-hidden="true">
+         <path class="pc-ear-out" d="M17 4.2c2.4 0 4.4 1.6 5.5 3.9l7.3 15.4c1.9 4-.6 8.5-4.8 8.5H9c-4.2 0-6.7-4.5-4.8-8.5l7.3-15.4C12.6 5.8 14.6 4.2 17 4.2z" /> <path class="pc-ear-in" d="M17 12.4c1 0 1.8.7 2.3 1.7l5 10.6c1 2.2-.3 4.4-2.4 4.4h-9.8c-2.1 0-3.4-2.2-2.4-4.4l5-10.6c.5-1 1.3-1.7 2.3-1.7z" />
+        </svg>
+        <svg class="pc-ear pc-ear-r" viewBox="0 0 34 34" aria-hidden="true">
+         <path class="pc-ear-out" d="M17 4.2c2.4 0 4.4 1.6 5.5 3.9l7.3 15.4c1.9 4-.6 8.5-4.8 8.5H9c-4.2 0-6.7-4.5-4.8-8.5l7.3-15.4C12.6 5.8 14.6 4.2 17 4.2z" /> <path class="pc-ear-in" d="M17 12.4c1 0 1.8.7 2.3 1.7l5 10.6c1 2.2-.3 4.4-2.4 4.4h-9.8c-2.1 0-3.4-2.2-2.4-4.4l5-10.6c.5-1 1.3-1.7 2.3-1.7z" />
+        </svg>
+        <div class="pc-polaroid">
+         <svg class="pc-avatar" viewBox="0 0 96 96" preserveAspectRatio="xMidYMid slice" role="img" aria-label="咪咪头像占位">
+          <rect width="96" height="96" fill="#F2E4D2" /> <circle cx="48" cy="40" r="17" fill="#D8B48C" /> <path d="M33 27l6 10M63 27l-6 10" stroke="#D8B48C" stroke-width="7" stroke-linecap="round" /> <path d="M22 86c2-15 13-23 26-23s24 8 26 23z" fill="#D8B48C" />
+         </svg>
+        </div>
+       </div>
+       <!-- 交界爱心：单颗 SVG 爱心，坐在两个头像正中间 -->
+       <svg class="pc-heart" viewBox="0 0 24 22" aria-hidden="true">
+        <path class="pc-heart-one" d="M12 20.6C5.1 15.9 1.2 12.2 1.2 8.1 1.2 4.8 3.8 2.4 7 2.4c1.9 0 3.8.9 5 2.5 1.2-1.6 3.1-2.5 5-2.5 3.2 0 5.8 2.4 5.8 5.7 0 4.1-3.9 7.8-10.8 12.5z" />
+       </svg>
+       <div class="pc-head">
+        <svg class="pc-ear pc-ear-l" viewBox="0 0 34 34" aria-hidden="true">
+         <path class="pc-ear-out" d="M17 4.2c2.4 0 4.4 1.6 5.5 3.9l7.3 15.4c1.9 4-.6 8.5-4.8 8.5H9c-4.2 0-6.7-4.5-4.8-8.5l7.3-15.4C12.6 5.8 14.6 4.2 17 4.2z" /> <path class="pc-ear-in" d="M17 12.4c1 0 1.8.7 2.3 1.7l5 10.6c1 2.2-.3 4.4-2.4 4.4h-9.8c-2.1 0-3.4-2.2-2.4-4.4l5-10.6c.5-1 1.3-1.7 2.3-1.7z" />
+        </svg>
+        <svg class="pc-ear pc-ear-r" viewBox="0 0 34 34" aria-hidden="true">
+         <path class="pc-ear-out" d="M17 4.2c2.4 0 4.4 1.6 5.5 3.9l7.3 15.4c1.9 4-.6 8.5-4.8 8.5H9c-4.2 0-6.7-4.5-4.8-8.5l7.3-15.4C12.6 5.8 14.6 4.2 17 4.2z" /> <path class="pc-ear-in" d="M17 12.4c1 0 1.8.7 2.3 1.7l5 10.6c1 2.2-.3 4.4-2.4 4.4h-9.8c-2.1 0-3.4-2.2-2.4-4.4l5-10.6c.5-1 1.3-1.7 2.3-1.7z" />
+        </svg>
+        <div class="pc-polaroid">
+         <svg class="pc-avatar" viewBox="0 0 96 96" preserveAspectRatio="xMidYMid slice" role="img" aria-label="嗷嗷头像占位">
+          <rect width="96" height="96" fill="#EDE3E1" /> <circle cx="48" cy="40" r="17" fill="#C9AFA8" /> <path d="M33 27l6 10M63 27l-6 10" stroke="#C9AFA8" stroke-width="7" stroke-linecap="round" /> <path d="M22 86c2-15 13-23 26-23s24 8 26 23z" fill="#C9AFA8" />
+         </svg>
+        </div>
+       </div>
+      </div>
+      <section id="profile-card" class="profile-card duo-card" aria-label="双人猫猫名片">
+       <!-- 卡内三行：名字与坐标各居 own 头像列下方，个签居中 -->
+       <div class="pc-info">
+        <div class="pc-row pc-names">
+         <p class="pc-name">咪咪</p>
+         <p class="pc-name">嗷嗷</p>
+        </div>
+        <div class="pc-divider" aria-hidden="true"></div>
+        <p class="pc-bio">喜欢是藏不住的喵~</p>
+        <div class="pc-row pc-locs">
+         <p class="pc-loc"><span class="pc-pill"> 
+           <svg class="pc-loc-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 21s6.4-5.9 6.4-10.4A6.4 6.4 0 0 0 5.6 10.6C5.6 15.1 12 21 12 21z" /> <circle cx="12" cy="10.4" r="2.3" />
+           </svg> 
+           <span>猫窝</span> 
+          </span></p>
+         <p class="pc-loc"><span class="pc-pill"> 
+           <svg class="pc-loc-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 21s6.4-5.9 6.4-10.4A6.4 6.4 0 0 0 5.6 10.6C5.6 15.1 12 21 12 21z" /> <circle cx="12" cy="10.4" r="2.3" />
+           </svg> 
+           <span>你的怀里</span> 
+          </span></p>
+        </div>
+       </div>
+      </section>
+     </div>
+     <div id="app-grid" class="app-grid"></div>
+    </div>
+    <div class="home-page">
+     <div id="app-grid-2" class="app-grid"></div>
+    </div>
+    <!-- 第三屏：默认放其余 App，内容由 JS 按布局重建 -->
+    <div class="home-page hidden-page">
+     <div id="app-grid-3" class="app-grid"></div>
+    </div>
+   </div>
+   <!-- 自定义桌面图标用的隐藏选图控件：由 app.js 的 pickCustomIcon 触发 -->
+   <input type="file" id="icon-file-input" accept="image/*" hidden> <!-- 编辑（抖动）模式提示条：长按图标进入，点“完成”退出 -->
+   <div class="edit-bar" id="edit-bar" hidden>
+    <p class="edit-tip">点图标右上角 × 收进收纳盒；点小画笔可换图标；按住图标拖到桌面任意位置即可自由摆放</p>
+    <button class="edit-done" id="edit-done" type="button">
+     <svg class="ico">
+      <use href="#i-check" />
+     </svg>
+     <span>完成</span>
+    </button>
+   </div>
+   <div class="page-dots" id="desktop-dots">
+    <span class="dots-list" id="page-dots"><i class="dot on"></i><i class="dot"></i><i class="dot"></i></span>
+    <button class="dot-add" id="dot-add-screen" type="button" aria-label="增加一屏，长按减少一屏"></button>
+    <button class="dot-add" id="dot-add-folder" type="button" aria-label="新建收纳文件夹"></button>
+    <button class="dot-add dot-tray" id="dot-app-tray" type="button" aria-label="打开收纳盒"></button>
+   </div>
+  </main>
+  <!-- 底部 Dock；猫耳/猫尾巴用真实节点而不是伪元素，避免被 Dock 背景与圆角盖住 -->
+  <div class="dock-deco" aria-hidden="true">
+   <svg class="dock-tail" viewBox="0 0 76 150" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 整条尾巴都画在 viewBox 内：根部、主干、卷尖、三道环纹全部接得上，不再顶到边界被裁掉 -->
+    <path class="dt-main" d="M58 142c2-24-6-40-20-52C22 76 12 62 15 47c3-14 14-23 27-21 10 1 17 8 19 17" /> <path class="dt-tip" d="M61 43c2 5 0 10-5 11" /> <path class="dt-ring" d="M40 104c4 3 8 6 12 8" /> <path class="dt-ring" d="M29 84c4 4 8 7 12 10" /> <path class="dt-ring" d="M20 66c4 4 7 7 11 10" />
+   </svg>
+  </div>
+  <nav id="dock" class="dock hidden">
+   <span class="dock-ear dock-ear-l" aria-hidden="true"> 
+    <svg viewBox="0 0 40 30" preserveAspectRatio="xMidYMax meet">
+     <path class="de-out" d="M20 2c3.4 0 6.4 2 8 5.2l9.6 18.4c1.8 3.5-.7 7.4-4.5 7.4H6.9c-3.8 0-6.3-3.9-4.5-7.4L12 7.2C13.6 4 16.6 2 20 2z" /> <path class="de-in" d="M20 13.5c1.5 0 2.8.8 3.6 2.2l6.4 12.2c1.2 2.3-.4 4.8-2.8 4.8H12.8c-2.4 0-4-2.5-2.8-4.8l6.4-12.2c.8-1.4 2.1-2.2 3.6-2.2z" />
+    </svg> 
+   </span> <span class="dock-ear dock-ear-r" aria-hidden="true"> 
+    <svg viewBox="0 0 40 30" preserveAspectRatio="xMidYMax meet">
+     <path class="de-out" d="M20 2c3.4 0 6.4 2 8 5.2l9.6 18.4c1.8 3.5-.7 7.4-4.5 7.4H6.9c-3.8 0-6.3-3.9-4.5-7.4L12 7.2C13.6 4 16.6 2 20 2z" /> <path class="de-in" d="M20 13.5c1.5 0 2.8.8 3.6 2.2l6.4 12.2c1.2 2.3-.4 4.8-2.8 4.8H12.8c-2.4 0-4-2.5-2.8-4.8l6.4-12.2c.8-1.4 2.1-2.2 3.6-2.2z" />
+    </svg> 
+   </span>
+   <button class="dock-btn" data-app="chat">
+    <svg class="ico">
+     <use href="#i-chat" />
+    </svg>
+    <span>聊天</span>
+   </button>
+   <button class="dock-btn" data-app="moments">
+    <svg class="ico">
+     <use href="#i-moments" />
+    </svg>
+    <span>朋友圈</span>
+   </button>
+   <button class="dock-btn" data-app="widgets">
+    <svg class="ico">
+     <use href="#i-widget" />
+    </svg>
+    <span>组件库</span>
+   </button>
+   <button class="dock-btn" data-app="settings">
+    <svg class="ico">
+     <use href="#i-settings" />
+    </svg>
+    <span>设置</span>
+   </button>
+  </nav>
+  <!-- App 页面容器 -->
+  <div id="app-layer" class="app-layer hidden"></div>
+  <!-- 兜底：只有 splash.js 整个没加载（占位层 9s 后仍原样盖着）才接管。
+       正常播放中 / 已播完都绝不插手，否则会提前藏掉开屏层、把锁屏硬拉回来。 -->
+  <script>
+   window.setTimeout(function () {
+    var splash = document.getElementById("boot-splash");
+    if (!splash) { return; }
+    if (splash.classList.contains("is-out") || splash.classList.contains("is-gone")) { return; }
+    if (splash.style.opacity === "0") { return; }
+    // 已经解锁到桌面时不要把锁屏拉回来，只把没人管的占位层拿掉
+    var lock = document.getElementById("lock-screen");
+    if (lock && !lock.classList.contains("hidden")) {
+     lock.classList.remove("boot-hidden");
+     lock.style.display = "flex";
+    }
+    splash.style.display = "none";
+   }, 9000);
+  </script>
+  <script src="app.js"></script>
+  <!-- 开屏动画：必须在 app.js 之后，boot 里才能拿到 window.BootSplash -->
+  <script src="splash.js"></script>
+  <script src="widgets.js"></script>
+  <script src="ai.js"></script>
+  <script src="tts.js"></script>
+  <script src="features.js"></script>
+  <script src="chat.js"></script>
+  <script src="pet.js"></script>
+  <script src="heartnotes.js"></script>
+  <script src="catscratch.js"></script>
+  <script src="diary.js"></script>
+  <script src="express.js"></script>
+  <script src="health.js"></script>
+  <script src="vault.js"></script>
+  <script src="guide.js"></script>
+  <script src="secretbase.js"></script>
+  <script src="coupleSpace.js"></script>
+  <script src="wish.js"></script>
+  <script src="phonecheck.js"></script>
+  <script src="perfume.js"></script>
+  <script src="gamecenter.js"></script>
+  <script src="newCardcase.js"></script>
+  <script src="profilecard.js"></script>
+  <!-- 翻TA的包：第一步只做 UI + 写死 4 个假物品，类名全部 ta-bag-* 隔离 -->
+  <script src="newBagApp.js"></script>
+  <!-- 《家》：户型导航图 + 房间切换（全部 UI/样式/逻辑自包含于此文件） -->
+  <script src="homeApp.js"></script>
+  <!-- 生图模式：多生图 API 管理 + 生图面板（配置存 localStorage，图存 IndexedDB） -->
+  <script src="imagegen.js"></script>
+  <!-- 登录门禁：放在所有业务脚本之后，确保 window.App 已就绪 -->
+  <script src="auth.js"></script>
+  <!-- PWA：注册 Service Worker（网络优先，失败回退缓存） -->
+  <script>
+   if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+     navigator.serviceWorker.register('./sw.js')
+      .then(reg => console.log('PWA 注册成功', reg.scope))
+      .catch(err => console.log('PWA 注册失败', err));
+    });
+   }
+  </script>
+  <section id="page-wish" class="page" style="display:none">
+   <header class="pw-bar">
+    <button class="pw-back" id="wishBack" type="button" aria-label="返回">
+     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M15 5l-7 7 7 7" />
+     </svg>
+    </button>
+    <h1 class="pw-title">共同愿望</h1>
+    <span class="pw-count" id="wishCount">0</span>
+   </header>
+   <div class="pw-scroll">
+    <ul class="pw-list" id="wishList"></ul>
+    <div class="pw-empty" id="wishEmpty">
+     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 20s-7-4.6-7-9.4A4.1 4.1 0 0 1 12 8a4.1 4.1 0 0 1 7 2.6C19 15.4 12 20 12 20z" />
+     </svg>
+     <p>还没有写下愿望</p>
+     <i>在下方写下你们想一起做的事</i>
+    </div>
+   </div>
+   <div class="pw-bar-bottom">
+    <div class="pw-inputbox">
+     <input class="pw-input" id="wishInput" type="text" maxlength="60" placeholder="写下你想一起做的事..." autocomplete="off">
+     <button class="pw-add" id="wishAdd" type="button">添加</button>
+    </div>
+   </div>
+  </section>
+  <!-- ==================== 查手机 · 锁屏（纯静态 UI） ====================
+       全屏纯黑，不画手机壳/边框/刘海；z-index 压过主页面。
+       本轮只有结构与样式，键盘与按钮均无 onclick，逻辑下一轮用 addEventListener 接。 -->
+  <section id="page-phone-check" style="display:none" aria-hidden="true">
+   <!-- 极暗底上的一点微弱光晕，纯装饰 -->
+   <div class="pc-glow" aria-hidden="true"></div>
+   <!-- 左上角返回键：关闭整个查手机模块，回到主页面 -->
+   <button type="button" class="pc-back" id="pc-back" aria-label="返回">
+    <svg class="ico">
+     <use href="#i-back" />
+    </svg>
+   </button>
+   <!-- 顶部状态栏：时间 / 信号 / 电量 -->
+   <header class="pc-status">
+    <span class="pc-status-time">21:47</span> <span class="pc-status-right"> <span class="pc-signal" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="pc-battery" aria-hidden="true"><b></b></span> <span class="pc-pct">86%</span> </span>
+   </header>
+   <!-- 机主（当前聊天对象 Ta）的头像与昵称 -->
+   <div class="pc-owner" id="pc-owner" hidden>
+    <span class="pc-owner-avatar" id="pc-owner-avatar"></span>
+    <p class="pc-owner-name" id="pc-owner-name"></p>
+   </div>
+   <!-- 大字号时钟 -->
+   <div class="pc-clock">
+    <p class="pc-clock-time">21:47</p>
+    <p class="pc-clock-date">7月30日 星期四</p>
+   </div>
+   <!-- 密码输入 + 自定义数字键盘 -->
+   <div class="pc-unlock">
+    <p class="pc-hint" id="pc-hint">请输入四位数字密码</p>
+    <div class="pc-dots" id="pc-dots">
+     <span class="pc-dot is-active"></span> <span class="pc-dot"></span> <span class="pc-dot"></span> <span class="pc-dot"></span>
+    </div>
+    <div class="pc-keypad" id="pc-keypad">
+     <button type="button" class="pc-key" data-key="1">1</button>
+     <button type="button" class="pc-key" data-key="2">2</button>
+     <button type="button" class="pc-key" data-key="3">3</button>
+     <button type="button" class="pc-key" data-key="4">4</button>
+     <button type="button" class="pc-key" data-key="5">5</button>
+     <button type="button" class="pc-key" data-key="6">6</button>
+     <button type="button" class="pc-key" data-key="7">7</button>
+     <button type="button" class="pc-key" data-key="8">8</button>
+     <button type="button" class="pc-key" data-key="9">9</button>
+     <button type="button" class="pc-key pc-key-fn" data-key="del" aria-label="删除">
+      <svg class="ico">
+       <use href="#i-del" />
+      </svg>
+     </button>
+     <button type="button" class="pc-key" data-key="0">0</button>
+     <button type="button" class="pc-key pc-key-fn" data-key="ok">确认</button>
+    </div>
+   </div>
+   <!-- 底部两个行动按钮 -->
+   <footer class="pc-actions">
+    <button type="button" class="pc-btn" data-action="ask">向Ta索要密码</button>
+    <button type="button" class="pc-btn pc-btn-ghost" data-action="hack">偷偷破解</button>
+   </footer>
+   <!-- 被抓红屏（静态占位，默认隐藏，下一轮接 JS） -->
+   <div class="pc-caught" id="pc-caught" hidden>
+    <div class="pc-caught-card">
+     <p class="pc-caught-title">⚠️ 被Ta抓到了！</p>
+     <p class="pc-caught-sub">Ta 刚刚试图偷偷破解你的手机</p>
+    </div>
+   </div>
+  </section>
+  <!-- ==================== 查手机 · 解锁后的桌面（明亮奶油风） ====================
+       与锁屏同一层全屏容器（z-index 相同，互斥显示）：解锁后隐藏锁屏、显示这里。
+       锁屏保持暗黑风，只有这里换成燕麦色渐变 + 磨砂玻璃图标底板。 -->
+  <section id="page-phone-desktop" style="display:none;" aria-hidden="true">
+   <!-- 背景：燕麦奶油渐变 + 两团柔光，做出真实个人手机的壁纸质感 -->
+   <div class="pcd-bg" aria-hidden="true">
+    <i class="pcd-bg-blob a"></i><i class="pcd-bg-blob b"></i>
+   </div>
+   <!-- 顶部状态栏：时间 / 信号 / 电量（深色文字，浅色底上更真实） -->
+   <header class="pcd-status">
+    <span class="pcd-status-time" id="pcd-status-time">21:47</span> <span class="pcd-status-right"> <span class="pcd-signal" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="pcd-battery" aria-hidden="true"><b></b></span> <span class="pcd-pct">86%</span> </span>
+   </header>
+   <!-- 左上角极简“< 退出”：关闭整个查手机模块 -->
+   <button type="button" class="pcd-exit" id="pcd-exit">
+    <svg class="ico">
+     <use href="#i-back" />
+    </svg>
+    <span>退出</span>
+   </button>
+   <!-- 六个常用 APP（纯 SVG 线条图标 + 磨砂玻璃底板，无 Emoji） -->
+   <div class="pcd-grid" id="pcd-grid">
+    <button type="button" class="pcd-app" data-app="微信"><span class="pcd-tile"> 
+      <svg class="ico">
+       <use href="#i-pc-chat" />
+      </svg> 
+     </span> <span class="pcd-name">微信</span></button>
+    <button type="button" class="pcd-app" data-app="相册"><span class="pcd-tile"> 
+      <svg class="ico">
+       <use href="#i-album" />
+      </svg> 
+     </span> <span class="pcd-name">相册</span></button>
+    <button type="button" class="pcd-app" data-app="备忘录"><span class="pcd-tile"> 
+      <svg class="ico">
+       <use href="#i-note" />
+      </svg> 
+     </span> <span class="pcd-name">备忘录</span></button>
+    <button type="button" class="pcd-app" data-app="浏览器"><span class="pcd-tile"> 
+      <svg class="ico">
+       <use href="#i-pc-browser" />
+      </svg> 
+     </span> <span class="pcd-name">浏览器</span></button>
+    <button type="button" class="pcd-app" data-app="外卖"><span class="pcd-tile"> 
+      <svg class="ico">
+       <use href="#i-pc-food" />
+      </svg> 
+     </span> <span class="pcd-name">外卖</span></button>
+    <button type="button" class="pcd-app" data-app="日历"><span class="pcd-tile"> 
+      <svg class="ico">
+       <use href="#i-calendar" />
+      </svg> 
+     </span> <span class="pcd-name">日历</span></button>
+   </div>
+   <p class="pcd-tip">随便点点看，别被发现了</p>
+   <!-- 底部 Home 条：点一下回到桌面（收起所有 APP 弹窗） -->
+   <button type="button" class="pcd-home" id="pcd-home" aria-label="返回桌面">
+    <svg class="ico">
+     <use href="#i-pc-home" />
+    </svg>
+   </button>
+  </section>
+  <!-- ==================== 查手机 · APP 内容弹窗（白底卡片） ====================
+       点桌面任意图标打开：APP 名 + AI 生成内容区 + 关闭。默认隐藏。 -->
+  <div id="phone-app-modal" style="display:none;" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="phone-app-title">
+   <div class="pam-card">
+    <header class="pam-head">
+     <h2 class="pam-title" id="phone-app-title">相册</h2>
+     <button type="button" class="pam-x" id="phone-app-close-x" aria-label="关闭">
+      <svg class="ico">
+       <use href="#i-close" />
+      </svg>
+     </button>
+    </header>
+    <div class="pam-body" id="phone-app-body">正在加载...</div>
+    <footer class="pam-foot">
+     <span class="pam-tag" id="phone-app-tag">来自 Ta 的手机</span>
+     <button type="button" class="pam-close" id="phone-app-close">关闭</button>
+    </footer>
+   </div>
+  </div>
+  <!-- ==================== 双人名片 · 编辑面板（毛玻璃弹窗） ====================
+       点主页名片打开：两个 TA 的姓名 / 头像 + 共同个签 / 背景 + 取消 / 保存。默认隐藏。 -->
+  <div id="profile-edit-modal" style="display:none;" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="pem-title">
+   <div class="pem-card">
+    <header class="pem-head">
+     <h2 class="pem-title" id="pem-title">编辑双人名片</h2>
+     <button type="button" class="pem-x" id="pem-close-x" aria-label="关闭">
+      <svg class="ico">
+       <use href="#i-close" />
+      </svg>
+     </button>
+    </header>
+    <div class="pem-body">
+     <!-- 双人区：左右两栏，姓名 / 坐标 / 头像各一套 -->
+     <div class="pem-duo">
+      <section class="pem-person" data-side="a">
+       <h3 class="pem-person-title">左边喵</h3>
+       <label class="pem-field"> <span class="pem-label">姓名</span> <input class="pem-input" id="edit-name-a" type="text" maxlength="12" placeholder="左边的名字" autocomplete="off"> </label> <label class="pem-field"> <span class="pem-label">坐标</span> <input class="pem-input" id="edit-loc-a" type="text" maxlength="12" placeholder="城市" autocomplete="off"> </label>
+       <button type="button" class="pem-avatar" id="btn-avatar-a" aria-label="更换左边头像"><span class="pem-avatar-ring" id="preview-a"></span> <span class="pem-avatar-tip">换头像</span></button>
+      </section>
+      <section class="pem-person" data-side="b">
+       <h3 class="pem-person-title">右边喵</h3>
+       <label class="pem-field"> <span class="pem-label">姓名</span> <input class="pem-input" id="edit-name-b" type="text" maxlength="12" placeholder="右边的名字" autocomplete="off"> </label> <label class="pem-field"> <span class="pem-label">坐标</span> <input class="pem-input" id="edit-loc-b" type="text" maxlength="12" placeholder="城市" autocomplete="off"> </label>
+       <button type="button" class="pem-avatar" id="btn-avatar-b" aria-label="更换右边头像"><span class="pem-avatar-ring" id="preview-b"></span> <span class="pem-avatar-tip">换头像</span></button>
+      </section>
+     </div>
+     <!-- 共同区：个签与背景只有一份 -->
+     <label class="pem-field"> <span class="pem-label">共同个签</span> <input class="pem-input" id="edit-sign" type="text" maxlength="30" placeholder="一句喜欢的话" autocomplete="off"> </label>
+     <div class="pem-media">
+      <button type="button" class="pem-media-btn" id="btn-bg">
+       <svg class="ico">
+        <use href="#i-image" />
+       </svg>
+       <span>更换背景</span> <i class="pem-state" id="state-bg"></i>
+      </button>
+     </div>
+     <button type="button" class="pem-reset" id="pem-reset">清除自定义头像与背景</button>
+     <input type="file" id="upload-avatar-a" accept="image/*" hidden> <input type="file" id="upload-avatar-b" accept="image/*" hidden> <input type="file" id="upload-bg" accept="image/*" hidden>
+    </div>
+    <footer class="pem-foot">
+     <button type="button" class="pem-btn pem-cancel" id="pem-cancel">取消</button>
+     <button type="button" class="pem-btn pem-save" id="pem-save">保存</button>
+    </footer>
+   </div>
+  </div>
+ </body>
+</html>
