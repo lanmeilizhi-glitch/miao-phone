@@ -1,0 +1,18 @@
+{
+  "name": "咪嗷机 · 虚拟伴侣",
+  "short_name": "咪嗷机",
+  "description": "Mi'ao Phone — 你的虚拟伴侣手机",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F7F5F0",
+  "theme_color": "#F7F5F0",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23F7F5F0'/%3E%3Cg fill='none' stroke='%235d4037' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 45 Q18 30 25 20 L35 32 Q42 28 50 27 Q58 28 65 32 L75 20 Q82 30 80 45 Q80 65 70 75 Q60 83 50 83 Q40 83 30 75 Q20 65 20 45Z'/%3E%3Ccircle cx='38' cy='48' r='3' fill='%235d4037'/%3E%3Ccircle cx='62' cy='48' r='3' fill='%235d4037'/%3E%3Cellipse cx='50' cy='56' rx='3' ry='2' fill='%23d4a070'/%3E%3Cpath d='M50 58 Q46 62 43 60' stroke-width='1.8'/%3E%3Cpath d='M50 58 Q54 62 57 60' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
