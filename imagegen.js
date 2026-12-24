@@ -402,6 +402,11 @@
 
   function revoke() { if (objUrl && objUrl.startsWith("blob:")) { try { URL.revokeObjectURL(objUrl); } catch (e) { } } objUrl = ""; }
   function revokePanelFace() { if (panelFaceUrl && panelFaceUrl.startsWith("blob:")) { try { URL.revokeObjectURL(panelFaceUrl); } catch (e) { } } panelFaceUrl = ""; }
+  // 模块级参考图预览 objectURL：面板关闭后重新打开时旧 URL 已失效，必须先释放再重建
+  function resetPanelFaceUrl() {
+    if (panelFaceUrl && panelFaceUrl.startsWith("blob:")) { try { URL.revokeObjectURL(panelFaceUrl); } catch (e) { } }
+    panelFaceUrl = "";
+  }
 
   // 面板上传的参考图（锁脸）：Canvas 压缩后 Blob 存 IndexedDB，不碰 localStorage
   async function panelFaceBlob() {
@@ -415,12 +420,15 @@
     return panelFaceUrl;
   }
   async function dropPanelFace() {
+    // 唯一删除入口：用户主动点“清除参考图”时才删 IndexedDB
     try { await A().mediaDel(PANEL_FACE_KEY); } catch (e) { }
-    revokePanelFace();
+    resetPanelFaceUrl();
     if (faceSel === "api") faceSel = "";
   }
 
   function open() {
+    // 重新进入生图页：先释放上一次遗留的预览 objectURL，避免用失效的 blob: 链接显示缩略图
+    resetPanelFaceUrl();
     const mask = document.createElement("div");
     mask.className = "ig-mask";
     mask.style.position = "fixed";
@@ -521,8 +529,11 @@
     };
     redrawFace();
     // 从 IndexedDB 回显之前上传的参考图（Blob 存本机，不碰 localStorage）；回显后重绘一次锁脸行
+    // 只有用户点“清除参考图”才删 IndexedDB；关闭面板/切页只回收 objectURL，绝不删数据
     panelFaceBlob().then(b => {
       if (b && !panelFaceUrl) { panelFaceUrl = URL.createObjectURL(b); redrawFace(); }
+      // 本机确实没有参考图时，退回默认档，避免“按钮显示用上传的图但实际没有”
+      else if (!b && faceSel === "api") { faceSel = ""; redrawFace(); }
     }).catch(() => { });
     faceWrap.onclick = e => {
       const b = e.target.closest("[data-face]"); if (!b) return;

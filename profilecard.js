@@ -88,6 +88,44 @@
     el.textContent = text || "";
   }
 
+  // ---------- 关系等级：只读 app.js 的亲密度系统，名片自己不存任何等级数据 ----------
+  // 名片是双人的，取当前人设（或第一个联系人）对应的那份档案
+  function levelCharId() {
+    const s = window.App && window.App.state;
+    if (!s) return "";
+    if (s.persona && s.persona.id) return String(s.persona.id);
+    const list = Array.isArray(s.contacts) ? s.contacts : [];
+    return list.length && list[0] && list[0].id ? String(list[0].id) : "";
+  }
+
+  // 等级 / 阶段称号 / 本级进度 / 距下一级；没数据时直接隐掉，不留空块
+  function renderLevel(card) {
+    let host = card.querySelector(".pc-level");
+    let info = null;
+    const id = levelCharId();
+    try { info = (id && window.App && window.App.intimacy) ? window.App.intimacy.get(id) : null; } catch (e) { info = null; }
+    if (!info) { if (host) host.remove(); return; }
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "lv-progress pc-level";
+      host.innerHTML =
+        '<div class="lvp-head"><span><b class="lvp-lv"></b><span class="lvp-stage"></span></span>' +
+        '<span class="lvp-total"></span></div>' +
+        '<div class="lvp-bar"><i></i></div>' +
+        '<div class="lvp-foot"><span class="lvp-in"></span><span class="lvp-next"></span></div>';
+      const locs = card.querySelector(".pc-locs");
+      if (locs && locs.parentNode) locs.parentNode.insertBefore(host, locs.nextSibling);
+      else card.querySelector(".pc-info").appendChild(host);
+    }
+    const esc2 = s => String(s == null ? "" : s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    host.querySelector(".lvp-lv").textContent = "Lv." + info.level;
+    host.querySelector(".lvp-stage").textContent = info.stage;
+    host.querySelector(".lvp-total").textContent = info.intimacy + " 亲密";
+    host.querySelector(".lvp-bar i").style.width = info.percent + "%";
+    host.querySelector(".lvp-in").textContent = info.maxLevel ? "已经到顶了" : "本级 " + info.intoLevel + " / " + window.App.intimacy.perLevel;
+    host.querySelector(".lvp-next").textContent = info.maxLevel ? esc2(info.stage) : "距下一级还差 " + info.needNext;
+  }
+
   function renderProfileCard() {
     const card = $("profile-card");
     if (!card) return;
@@ -109,6 +147,9 @@
       bioEl.textContent = d.sign || "";
       bioEl.style.display = d.sign ? "" : "none";
     }
+
+    // 关系等级：名片名字与个签下面补一行等级与进度，不改动名片原有字段
+    renderLevel(card);
 
     // 头像：两个相框各填各的图；没图时恢复 HTML 自带的占位 SVG
     // 头像层在卡片外（避开 overflow 裁切），所以从 .pc-stage 范围内取相框

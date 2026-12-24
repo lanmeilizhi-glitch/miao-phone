@@ -117,6 +117,37 @@
 
   function levelOf(v) { return Math.max(1, Math.floor(v / (LEVEL_STEP * 10)) + 1); }
 
+  /* ---------- 主档等级：沿用 coupleSpace_v1 的亲密值，但展示交给 app.js 的亲密度系统 ----------
+     情侣空间没绑定具体角色，取当前人设或第一个联系人；首次把老值并进去，不覆盖已有存档。 */
+  function boundCharId() {
+    const s = A() && A().state;
+    if (!s) return "";
+    if (s.persona && s.persona.id) return String(s.persona.id);
+    const list = Array.isArray(s.contacts) ? s.contacts : [];
+    return list.length && list[0] && list[0].id ? String(list[0].id) : "";
+  }
+
+  function mainLevel() {
+    const id = boundCharId();
+    if (!id || !A() || !A().intimacy) return null;
+    try {
+      A().intimacy.mergeLegacy(id, intimacy());
+      return A().intimacy.get(id);
+    } catch (e) { return null; }
+  }
+
+  // 等级进度块：等级 + 阶段称号 + 本级进度 + 距下一级（样式在 style.css 的 .lv-progress）
+  function levelBarHTML(mi) {
+    return '<div class="lv-progress">' +
+      '<div class="lvp-head"><span><b class="lvp-lv">Lv.' + mi.level + '</b>' +
+      '<span class="lvp-stage">' + esc(mi.stage) + "</span></span>" +
+      "<span>" + mi.intimacy + " 亲密</span></div>" +
+      '<div class="lvp-bar"><i style="width:' + mi.percent + '%"></i></div>' +
+      '<div class="lvp-foot"><span>' + (mi.maxLevel ? "已经到顶了" : "本级 " + mi.intoLevel + " / " + A().intimacy.perLevel) + "</span>" +
+      "<span>" + (mi.maxLevel ? esc(mi.stage) : "距下一级还差 " + mi.needNext) + "</span></div>" +
+      "</div>";
+  }
+
   function levelInfo() {
     const v = intimacy();
     const lv = levelOf(v);
@@ -257,7 +288,7 @@
 
   function render() {
     if (!root) return;
-    const d = loveDays(), li = levelInfo();
+    const d = loveDays(), li = levelInfo(), mi = mainLevel();
     // 名字优先用用户自定义；没有时用默认 咪咪 / 嗷嗷
     const meName = data.meName || "咪咪";
     const taName = data.taName || "嗷嗷";
@@ -296,6 +327,8 @@
       // 进度条：卡片下方，8px 高，粉→紫渐变，圆角拉满
       '<div class="cp-bar"><i style="width:' + li.pct + '%"></i></div>' +
       '<p class="cp-meta" id="cp-meta">' + li.value + " / " + li.span + " · " + startTxt + "</p>" +
+      // 主档等级进度：等级 / 阶段称号 / 本级进度 / 距下一级
+      (mi ? levelBarHTML(mi) : "") +
       "</section>" +
 
       '<div class="cp-section-head"><b>我们的空间</b></div>' +

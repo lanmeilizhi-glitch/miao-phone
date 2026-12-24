@@ -1,18 +1,22 @@
 {
-  "name": "咪嗷机 · 虚拟伴侣",
+  "name": "咪嗷机",
   "short_name": "咪嗷机",
-  "description": "Mi'ao Phone — 你的虚拟伴侣手机",
-  "start_url": "/",
+  "description": "你的专属虚拟陪伴小手机",
+  "start_url": "./index.html",
   "display": "standalone",
+  "background_color": "#F5F3EC",
+  "theme_color": "#F5F3EC",
   "orientation": "portrait",
-  "background_color": "#F7F5F0",
-  "theme_color": "#F7F5F0",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%23F7F5F0'/%3E%3Cg fill='none' stroke='%235d4037' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 45 Q18 30 25 20 L35 32 Q42 28 50 27 Q58 28 65 32 L75 20 Q82 30 80 45 Q80 65 70 75 Q60 83 50 83 Q40 83 30 75 Q20 65 20 45Z'/%3E%3Ccircle cx='38' cy='48' r='3' fill='%235d4037'/%3E%3Ccircle cx='62' cy='48' r='3' fill='%235d4037'/%3E%3Cellipse cx='50' cy='56' rx='3' ry='2' fill='%23d4a070'/%3E%3Cpath d='M50 58 Q46 62 43 60' stroke-width='1.8'/%3E%3Cpath d='M50 58 Q54 62 57 60' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E",
+      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxOTIiIGhlaWdodD0iMTkyIiB2aWV3Qm94PSIwIDAgMTkyIDE5MiI+PHJlY3Qgd2lkdGg9IjE5MiIgaGVpZ2h0PSIxOTIiIHJ4PSI0MCIgZmlsbD0iI0Y1RjNFQyIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBmb250LWZhbWlseT0ic2VyaWYiIGZvbnQtc2l6ZT0iNjQiIGZvbnQtc3R5bGU9Iml0YWxpYyIgZmlsbD0iIzVBNEE0QSIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZHk9Ii4zNWVtIj7llLU8L3RleHQ+PC9zdmc+",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSIwIDAgNTEyIDUxMiI+PHJlY3Qgd2lkdGg9IjUxMiIgaGVpZ2h0PSI1MTIiIHJ4PSIxMDAiIGZpbGw9IiNGNUYzRUMiLz48dGV4dCB4PSI1MCUiIHk9IjUwJSIgZm9udC1mYW1pbHk9InNlcmlmIiBmb250LXNpemU9IjE3MCIgZm9udC1zdHlsZT0iaXRhbGljIiBmaWxsPSIjNUE0QTRBIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBkeT0iLjM1ZW0iPuWUtTwvdGV4dD48L3N2Zz4=",
       "sizes": "512x512",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "type": "image/svg+xml"
     }
   ]
 }

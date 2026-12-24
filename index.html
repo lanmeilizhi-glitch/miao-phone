@@ -10,10 +10,101 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="咪嗷机">
   <title>咪嗷机 · 虚拟伴侣</title>
+  <!-- ==================== 全局脚本错误捕获 ====================
+       必须放在 <head> 最前面（任何业务脚本之前），否则捕获不到解析/加载阶段的报错。
+       作用：把静默失败的脚本错误显示出来，避免“接口脚本未加载”这类问题查不到原因。
+       重要：红条挂在屏幕底部并设为 pointer-events:none（只有 × 能点），
+       否则它会盖住顶部状态栏/App 顶栏，导致“返回键和右上角按钮怎么点都没反应”。 -->
+  <script>
+  (function () {
+    var box = null;
+    function ensureBox() {
+      if (box && box.parentNode) return box;
+      box = document.createElement('div');
+      box.id = 'global-script-error';
+      box.setAttribute('style',
+        'position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);top:auto;' +
+        'z-index:2147483647;max-height:24vh;overflow:auto;' +
+        'padding:10px 34px 10px 12px;border-radius:12px;background:rgba(190,54,54,.94);color:#fff;' +
+        'font:12px/1.55 -apple-system,"PingFang SC",sans-serif;word-break:break-all;' +
+        'box-shadow:0 6px 20px rgba(0,0,0,.28);' +
+        // 关键：整条不接点击，只有右上角 × 接，避免红条挡住页面按钮
+        'pointer-events:none');
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '×';
+      close.setAttribute('style',
+        'position:absolute;right:6px;top:4px;width:24px;height:24px;border:0;border-radius:8px;' +
+        'background:rgba(255,255,255,.2);color:#fff;font-size:16px;line-height:1;' +
+        'pointer-events:auto;cursor:pointer');
+      close.addEventListener('click', function () { if (box && box.parentNode) box.parentNode.removeChild(box); box = null; });
+      box.appendChild(close);
+      var body = document.createElement('div');
+      body.id = 'global-script-error-body';
+      box.appendChild(body);
+      (document.body || document.documentElement).appendChild(box);
+      return box;
+    }
+    function show(line) {
+      try {
+        var b = ensureBox().querySelector('#global-script-error-body');
+        if (!b) return;
+        // 同一行重复报错只保留一条，避免刷屏把页面糊住
+        for (var i = 0; i < b.childNodes.length; i++) {
+          if (b.childNodes[i].textContent === line) return;
+        }
+        var p = document.createElement('div');
+        p.textContent = line;
+        b.appendChild(p);
+        if (b.childNodes.length > 8) b.removeChild(b.firstChild);
+      } catch (_) {}
+    }
+    window.addEventListener('error', function (e) {
+      // 资源加载失败（img/link/script 404）没有 message，只有 tagName/src
+      var t = e && e.target;
+      if (t && t !== window && (t.src || t.href)) {
+        var tag = (t.tagName || '').toUpperCase();
+        var url = t.src || t.href;
+        // 外链字体 / 样式表加载不上不影响功能（国内经常取不到 Google Fonts），
+        // 只写控制台，不弹红条，避免每次打开都顶一条东西在屏幕上。
+        if (tag === 'LINK' || /fonts\.googleapis|fonts\.gstatic|cdn\.jsdelivr/.test(url)) {
+          console.warn('[资源加载失败·已忽略] ' + tag + ' ' + url);
+          return;
+        }
+        var msg = '[资源加载失败] ' + tag + ' ' + url;
+        console.error(msg);
+        show(msg);
+        return;
+      }
+      var msg = '[全局脚本错误] ' + (e && e.message ? e.message : '未知错误') +
+        (e && e.filename ? ' @ ' + e.filename + ':' + (e.lineno || '?') : '');
+      console.error('[全局脚本错误]', e && e.message, e && e.filename, e && e.lineno);
+      show(msg);
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) {
+      var r = e && e.reason;
+      var msg = '[未捕获的 Promise 错误] ' + (r && r.message ? r.message : String(r));
+      console.error('[未捕获的 Promise 错误]', r);
+      show(msg);
+    });
+    // 页面加载完再体检一次关键接口对象，缺什么直接写出来，不再静默
+    document.addEventListener('DOMContentLoaded', function () {
+      var miss = [];
+      if (typeof window.AI === 'undefined') miss.push('window.AI');
+      else if (typeof window.AI.listModels !== 'function') miss.push('AI.listModels');
+      if (typeof window.App === 'undefined') miss.push('window.App');
+      if (miss.length) show('[接口脚本未就绪] 缺少：' + miss.join('、'));
+    });
+  })();
+  </script>
   <!-- 手写体（Caveat）：联网时取 Google Fonts，离线时自动回退到系统 cursive -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;600&amp;display=swap">
+  <!-- 内置宋体（思源宋体 Noto Serif SC，开源可商用）：联网时取 Google Fonts，离线时自动回退系统宋体 -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&amp;display=swap">
+  <!-- 内置文艺体（霞鹜文楷 LXGW WenKai，SIL 开源可商用）：jsDelivr CDN，离线时自动回退系统字体 -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/style.css">
   <link rel="stylesheet" href="style.css">
   <!-- 开屏动画样式（小猫走出 + 爪印 + Mi'ao Phone） -->
   <link rel="stylesheet" href="splash.css">
@@ -306,6 +397,10 @@
     <symbol id="i-gamecenter" viewBox="0 0 24 24">
      <circle cx="12" cy="12" r="8.6" /><circle cx="12" cy="12" r="2.6" /> <path d="M12 3.4v3.4M12 17.2v3.4M3.4 12h3.4M17.2 12h3.4" />
     </symbol>
+    <!-- 音乐（网易云登录/播放）：音符 + 播放三角，极简线条 -->
+    <symbol id="i-music" viewBox="0 0 24 24">
+     <path d="M9.5 17.4V6.8l9-1.9v10.3" /><circle cx="7.2" cy="17.6" r="2.3" /><circle cx="16.2" cy="15.2" r="2.3" />
+    </symbol>
     <!-- 专属卡包：卡包 + 露出一角的卡（极简线条，无 Emoji） -->
     <symbol id="i-cardcase" viewBox="0 0 24 24">
      <rect x="3.2" y="7.6" width="17.6" height="12.4" rx="3.4" /> <path d="M6.6 7.8 14.4 5a1.5 1.5 0 0 1 1.9 1.1l.7 2.3" /> <path d="M7 13.6h6" /> <circle cx="16.4" cy="13.6" r="1.4" />
@@ -503,38 +598,42 @@
     splash.style.display = "none";
    }, 9000);
   </script>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261216"></script>
   <!-- 开屏动画：必须在 app.js 之后，boot 里才能拿到 window.BootSplash -->
-  <script src="splash.js"></script>
-  <script src="widgets.js"></script>
-  <script src="ai.js"></script>
-  <script src="tts.js"></script>
-  <script src="features.js"></script>
-  <script src="chat.js"></script>
-  <script src="pet.js"></script>
-  <script src="heartnotes.js"></script>
-  <script src="catscratch.js"></script>
-  <script src="diary.js"></script>
-  <script src="express.js"></script>
-  <script src="health.js"></script>
-  <script src="vault.js"></script>
-  <script src="guide.js"></script>
-  <script src="secretbase.js"></script>
-  <script src="coupleSpace.js"></script>
-  <script src="wish.js"></script>
-  <script src="phonecheck.js"></script>
-  <script src="perfume.js"></script>
-  <script src="gamecenter.js"></script>
-  <script src="newCardcase.js"></script>
-  <script src="profilecard.js"></script>
+  <script src="splash.js?v=20261216"></script>
+  <script src="widgets.js?v=20261216"></script>
+  <script src="ai.js?v=20261218"></script>
+  <script src="tts.js?v=20261216"></script>
+  <script src="features.js?v=20261216"></script>
+  <!-- PDF 表情包导入：必须在 chat.js 之前，表情包面板要拿 window.PdfSticker -->
+  <script src="pdfsticker.js?v=20261216"></script>
+  <script src="chat.js?v=20261219"></script>
+  <script src="pet.js?v=20261216"></script>
+  <script src="heartnotes.js?v=20261216"></script>
+  <script src="catscratch.js?v=20261216"></script>
+  <script src="diary.js?v=20261216"></script>
+  <script src="express.js?v=20261216"></script>
+  <script src="health.js?v=20261216"></script>
+  <script src="vault.js?v=20261216"></script>
+  <script src="guide.js?v=20261216"></script>
+  <script src="secretbase.js?v=20261216"></script>
+  <script src="coupleSpace.js?v=20261216"></script>
+  <script src="wish.js?v=20261216"></script>
+  <script src="phonecheck.js?v=20261217"></script>
+  <script src="perfume.js?v=20261216"></script>
+  <script src="gamecenter.js?v=20261216"></script>
+  <!-- 音乐：网易云登录 / 歌单 / 搜索 / 播放（自包含模块，配置与 Cookie 存 localStorage） -->
+  <script src="music.js?v=20261216"></script>
+  <script src="newCardcase.js?v=20261216"></script>
+  <script src="profilecard.js?v=20261216"></script>
   <!-- 翻TA的包：第一步只做 UI + 写死 4 个假物品，类名全部 ta-bag-* 隔离 -->
-  <script src="newBagApp.js"></script>
+  <script src="newBagApp.js?v=20261216"></script>
   <!-- 《家》：户型导航图 + 房间切换（全部 UI/样式/逻辑自包含于此文件） -->
-  <script src="homeApp.js"></script>
+  <script src="homeApp.js?v=20261216"></script>
   <!-- 生图模式：多生图 API 管理 + 生图面板（配置存 localStorage，图存 IndexedDB） -->
-  <script src="imagegen.js"></script>
+  <script src="imagegen.js?v=20261216"></script>
   <!-- 登录门禁：放在所有业务脚本之后，确保 window.App 已就绪 -->
-  <script src="auth.js"></script>
+  <script src="auth.js?v=20261217c"></script>
   <!-- PWA：注册 Service Worker（网络优先，失败回退缓存） -->
   <script>
    if ('serviceWorker' in navigator) {
@@ -603,6 +702,14 @@
     <p class="pc-hint" id="pc-hint">请输入四位数字密码</p>
     <div class="pc-dots" id="pc-dots">
      <span class="pc-dot is-active"></span> <span class="pc-dot"></span> <span class="pc-dot"></span> <span class="pc-dot"></span>
+    </div>
+    <!-- 解锁页小折叠：仅查手机解锁页可见，展开后存放本机正确解锁密码 -->
+    <div class="pc-pass-fold" id="pc-pass-fold">
+     <button type="button" class="pc-fold-head" id="pc-fold-head" aria-expanded="false"><span class="pc-fold-title">🔒 密码提示</span> <span class="pc-fold-arrow">›</span></button>
+     <div class="pc-fold-body">
+      <div class="pc-fold-value" id="pc-pass-value">----</div>
+      <div class="pc-fold-note">Ta 亲口说出的那四位，展开即同步</div>
+     </div>
     </div>
     <div class="pc-keypad" id="pc-keypad">
      <button type="button" class="pc-key" data-key="1">1</button>

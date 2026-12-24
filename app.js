@@ -59,6 +59,10 @@
     calls: [],      // {id, dir:'out', ts, secs}
     photos: [],     // {id, key, ts} 图片blob存于IndexedDB
     chatSummary: "", // 压缩后的旧聊天摘要
+    // 亲密度与成长阶段：按角色 id 独立存档 { [charId]: { intimacy, level, stage, ts,
+    //   day:{date,gained}, milestones:[], pendingLevels:[], seenLevels:[] } }
+    // 只存这几个数字，头像/图片等大对象一律走 IndexedDB。
+    intimacy: {},
     // 旧版单线聊天迁移标记：迁移完成后生成第一个联系人
     chatMigrated: false
   };
@@ -118,6 +122,16 @@
     }
     if (moved) { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {} }
     return moved > 0;
+  }
+
+  // 立即落盘：退出 App / 页面卸载时调用，绕开 save() 的 120ms 防抖。
+  // 用户发完消息就退回桌面再杀掉应用时，防抖定时器还没跑，亲密度和聊天
+  // 分段就只留在内存里，重进咪嗷机表现为“亲密度和参考图元数据丢了”。
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); return true; }
+    catch (e) { return false; }
   }
 
   function save() {
@@ -209,6 +223,127 @@
       return new Blob([arr], { type: mime });
     }
     return new Blob([decodeURIComponent(body)], { type: mime });
+  }
+
+  // ---------- 亲密度与成长阶段 ----------
+  // 每个角色一份数据，存 state.intimacy[charId]；只存数字与短标记，不放大对象。
+  // 升级：每 100 亲密度升 1 级，上限 520 级；阶段称号按等级区间映射。
+  const INTIMITY_PER_LEVEL = 100;
+  const INTIMITY_MAX_LEVEL = 520;
+  const INTIMITY_DAILY_CAP = 200;
+  const INTIMITY_STAGES = [
+    { min: 1, max: 4, name: "初见" },
+    { min: 5, max: 9, name: "熟识" },
+    { min: 10, max: 19, name: "默契" },
+    { min: 20, max: 49, name: "相知" },
+    { min: 50, max: 99, name: "依恋" },
+    { min: 100, max: 519, name: "笃定" },
+    { min: 520, max: 520, name: "永恒" }
+  ];
+  // 特殊节点：达到该亲密度时一次性触发纪念（不是等级，是累计值）
+  const INTIMITY_MILESTONES = [520, 1314, 5200];
+
+  function intimacyStage(level) {
+    const lv = Math.max(1, Math.min(INTIMITY_MAX_LEVEL, Math.floor(level) || 1));
+    for (const s of INTIMITY_STAGES) if (lv >= s.min && lv <= s.max) return s.name;
+    return "初见";
+  }
+
+  function intimacyDate() {
+    const d = new Date();
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+
+  // 取（并惰性初始化）某个角色的亲密度数据；不覆盖已有字段。
+  function intimacyOf(charId) {
+    const id = String(charId || "");
+    if (!id) return null;
+    if (!state.intimacy || typeof state.intimacy !== "object") state.intimacy = {};
+    let d = state.intimacy[id];
+    if (!d || typeof d !== "object") {
+      d = { intimacy: 0, level: 1, stage: "初见", ts: 0, day: { date: intimacyDate(), gained: 0 }, milestones: [], pendingLevels: [], seenLevels: [] };
+      state.intimacy[id] = d;
+    }
+    if (typeof d.intimacy !== "number" || !isFinite(d.intimacy) || d.intimacy < 0) d.intimacy = 0;
+    if (!Array.isArray(d.milestones)) d.milestones = [];
+    if (!Array.isArray(d.pendingLevels)) d.pendingLevels = [];
+    if (!Array.isArray(d.seenLevels)) d.seenLevels = [];
+    if (!d.day || typeof d.day !== "object") d.day = { date: intimacyDate(), gained: 0 };
+    if (d.day.date !== intimacyDate()) d.day = { date: intimacyDate(), gained: 0 };
+    if (typeof d.day.gained !== "number" || !isFinite(d.day.gained)) d.day.gained = 0;
+    return d;
+  }
+
+  // 统一读取入口：给聊天页/情侣空间/名片展示用，返回可直接渲染的字段。
+  function getIntimity(charId) {
+    const d = intimacyOf(charId);
+    if (!d) return { intimacy: 0, level: 1, stage: "初见", intoLevel: 0, needNext: INTIMITY_PER_LEVEL, percent: 0, maxLevel: false, todayGained: 0 };
+    const level = Math.max(1, Math.min(INTIMITY_MAX_LEVEL, Math.floor(d.intimacy / INTIMITY_PER_LEVEL) + 1));
+    const maxLevel = level >= INTIMITY_MAX_LEVEL;
+    const intoLevel = maxLevel ? INTIMITY_PER_LEVEL : d.intimacy - (level - 1) * INTIMITY_PER_LEVEL;
+    const needNext = maxLevel ? 0 : INTIMITY_PER_LEVEL - intoLevel;
+    return {
+      intimacy: d.intimacy,
+      level,
+      stage: intimacyStage(level),
+      intoLevel,
+      needNext,
+      percent: Math.max(0, Math.min(100, Math.round(intoLevel / INTIMITY_PER_LEVEL * 100))),
+      maxLevel,
+      todayGained: d.day.gained,
+      canGain: d.day.gained < INTIMITY_DAILY_CAP
+    };
+  }
+
+  // 唯一累计入口：返回本次是否升级、待弹的等级、以及刚越过的特殊节点。
+  // amount 允许 1 / 3；每日上限 200，超出部分直接丢弃（不写库、不升级）。
+  function addIntimacy(charId, amount) {
+    const d = intimacyOf(charId);
+    if (!d) return null;
+    const gain = Math.max(0, Math.min(10, Math.floor(amount) || 0));
+    if (!gain) return null;
+    const room = INTIMITY_DAILY_CAP - d.day.gained;
+    const real = Math.min(gain, Math.max(0, room));
+    if (real <= 0) return { gained: 0, leveled: false, capped: true, levels: [], milestones: [] };
+    const before = Math.max(1, Math.min(INTIMITY_MAX_LEVEL, Math.floor(d.intimacy / INTIMITY_PER_LEVEL) + 1));
+    d.intimacy += real;
+    d.day.gained += real;
+    d.ts = Date.now();
+    const after = Math.max(1, Math.min(INTIMITY_MAX_LEVEL, Math.floor(d.intimacy / INTIMITY_PER_LEVEL) + 1));
+    d.level = after;
+    d.stage = intimacyStage(after);
+    const levels = [];
+    if (after > before) {
+      for (let lv = before + 1; lv <= after; lv++) levels.push(lv);
+      // 连续升级合并成一次提示：只挂最高那一级，旧的待弹记录一并被覆盖
+      d.pendingLevels = [after];
+    }
+    const milestones = [];
+    for (const m of INTIMITY_MILESTONES) {
+      if (d.intimacy >= m && d.milestones.indexOf(m) < 0) { d.milestones.push(m); milestones.push(m); }
+    }
+    save();
+    return { gained: real, leveled: levels.length > 0, capped: false, levels, milestones };
+  }
+
+  // 升级卡片消费一次：合并弹一次后清空待弹队列，并记下已看过的等级。
+  function takePendingLevels(charId) {
+    const d = intimacyOf(charId);
+    if (!d || !d.pendingLevels.length) return null;
+    const lv = d.pendingLevels[d.pendingLevels.length - 1];
+    d.pendingLevels = [];
+    if (d.seenLevels.indexOf(lv) < 0) { d.seenLevels.push(lv); if (d.seenLevels.length > 40) d.seenLevels.shift(); }
+    save();
+    return { level: lv, stage: intimacyStage(lv) };
+  }
+
+  // 情侣空间沿用 coupleSpace_v1 的亲密度：首次读取时把老数据并进角色档案，之后以角色档案为准。
+  function mergeCoupleIntimacy(charId, legacyAmount) {
+    const d = intimacyOf(charId);
+    if (!d) return 0;
+    const legacy = Math.max(0, Math.floor(Number(legacyAmount) || 0));
+    if (legacy > d.intimacy) { d.intimacy = legacy; d.level = Math.max(1, Math.min(INTIMITY_MAX_LEVEL, Math.floor(legacy / INTIMITY_PER_LEVEL) + 1)); d.stage = intimacyStage(d.level); d.ts = Date.now(); save(); }
+    return d.intimacy;
   }
 
   // ---------- 全局主题（液态玻璃 / 莫兰迪 / 马卡龙） ----------
@@ -882,6 +1017,8 @@
     { id: "catscratch", name: "猫爪盲刮", icon: "i-scratch" },
     // 咪嗷游戏厅：游戏集合大厅（塔罗占卜 / 卡牌 / 五子棋 / 默契问答）
     { id: "game-center", name: "游戏厅", icon: "i-gamecenter" },
+    // 音乐：网易云登录 / 歌单 / 搜索 / 播放（页面由 music.js 自包含渲染）
+    { id: "music", name: "音乐", icon: "i-music" },
     { id: "perfume", name: "雾隐调香室", icon: "i-cup" },
     // 查手机：图标颜色沿用桌面统一线条色（.app-icon .ai-box 的 color），不单独写死
     { id: "phone-check", name: "查手机", icon: "i-phonecheck" },
@@ -2539,6 +2676,185 @@
   const appLayer = document.getElementById("app-layer");
   const statusBarEl = document.querySelector(".status-bar");
 
+  // ---------- 全局导航：唯一返回入口 ----------
+  // 内部路由栈 routeStack 只存 { app, sub } 这种轻量描述，绝不塞页面 DOM/大对象，
+  // 也绝不写 localStorage（存档结构不变）。history 只作为系统返回键的兜底通道，
+  // 真正的“回哪去”一律由 routeStack 决定，避免依赖浏览器历史里猜不到的状态。
+  const routeStack = [];
+  // 本层自己 pushState 的层数；goBack 消费一层就减一，保证不会把浏览器历史退穿。
+  let navDepth = 0;
+  // 正在由 popstate 驱动导航，避免 goBack 与 popstate 互相触发形成循环。
+  let navPop = false;
+  // 当前 App 注册的子页返回钩子（聊天页、设置子页这类“先回上一层”的页面用）。
+  let subBackHook = null;
+
+  function setSubBack(fn) { subBackHook = typeof fn === "function" ? fn : null; }
+
+  function pushHistory(entry) {
+    try {
+      if (window.history && history.pushState) {
+        // 必须传对象，不能传 null：popstate 里要能认出这条记录。
+        history.pushState({ miaoNav: 1, app: (entry && entry.app) || "", at: Date.now() }, "");
+        navDepth++;
+      }
+    } catch (e) { /* file:// 等受限环境下静默降级，内部栈仍然可用 */ }
+  }
+
+  // 进入任何 App / 二级页 / 设置子页 / 聊天页都走这一个函数，只 push 一条记录。
+  function navigateTo(entry) {
+    routeStack.push(entry || { app: "", sub: "" });
+    pushHistory(entry);
+  }
+
+  // 全局唯一返回入口：弹层 → 子页钩子 → 内部路由栈 → 桌面 → history.back 兜底。
+  // 子页钩子必须排在弹层前面：聊天页的“＋”面板 / 表情面板也是弹层，
+  // 但“先关面板还是先退页”只有本页自己知道，不能由全局代劳。
+  function goBack() {
+    // 1) 子页钩子：聊天页先关面板/回会话列表、设置先回上层，由本页决定怎么退。
+    // 返回 false 代未处理，继续往下走路由栈；抛错时直接丢掉钩子，不卡死返回链。
+    if (subBackHook) {
+      let handled = false;
+      try { handled = subBackHook() !== false; } catch (e) { subBackHook = null; handled = false; }
+      if (handled) return true;
+    }
+    // 2) 弹层优先：确认框 / 底部表单盖在页面上时，返回先关最上层弹层，不顺手退出整个 App。
+    // 只认 openSheet / confirmDialog 造的标准 .sheet-mask；各 App 自己的 *-sheet-mask
+    // 由本页子页钩子或自身逻辑处理，避免误伤别人的弹层。
+    const masks = document.body.querySelectorAll(":scope > .sheet-mask");
+    if (masks.length) {
+      const top = masks[masks.length - 1];
+      if (top._onSheetClose) { try { top._onSheetClose(); } catch (e) { } }
+      top.remove();
+      return true;
+    }
+    // 3) 内部路由栈：还有上一页 App 就退回上一页。
+    // 先取目标再弹栈，目标页不存在时不能丢栈，否则返回会“吃掉”一层而回不去。
+    if (routeStack.length > 1) {
+      const prev = routeStack[routeStack.length - 2];
+      const prevView = prev && prev.app && window.AppViews ? window.AppViews[prev.app] : null;
+      if (!prevView) {
+        // 上一页已不存在（App 被卸载）：直接收摊回桌面，不造成白屏。
+        routeStack.length = 0;
+        closeApp();
+        return true;
+      }
+      const cur = routeStack.pop();
+      if (navDepth > 0) {
+        navDepth--;
+        navPop = true;
+        try { history.back(); } catch (e) { }
+        setTimeout(() => { navPop = false; }, 400);
+      }
+      openAppDirect(cur && cur.app ? cur.app : "", prev.app);
+      return true;
+    }
+    // 4) 栈已空：回桌面。先记下是否还盖着 App 层，再清栈，
+    // 避免 closeApp 清完栈后落到桌面那一步而假装“没处理”。
+    const onAppPage = !appLayer.classList.contains("hidden");
+    if (routeStack.length === 1 || onAppPage) {
+      routeStack.length = 0;
+      closeApp();
+      if (navDepth > 0) {
+        navDepth = 0;
+        navPop = true;
+        try { history.back(); } catch (e) { }
+        setTimeout(() => { navPop = false; }, 400);
+      }
+      return true;
+    }
+    // 5) 已在桌面：交给浏览器/系统历史，仍不行就什么都不做（不卡死）。
+    try { if (window.history && history.length > 1) history.back(); } catch (e) { }
+    return false;
+  }
+
+  // 返回时同步做本页 teardown（只清定时器 / ObjectURL / 局部监听），
+  // 然后恢复上一页；绝不移除全局返回监听，也不清空整个路由栈。
+  function openAppDirect(fromId, toId) {
+    // 只清本页资源，不把状态栏丢回 body；App 层继续接管同一个状态栏节点。
+    runPageTeardown(fromId, { keepStatusBar: true });
+    if (!toId) { closeApp(); return; }
+    const view = window.AppViews && window.AppViews[toId];
+    if (!view) { closeApp(); return; }
+    // 先标记 App 层可见，再走 teardown：否则 teardown 里的状态栏归还会把
+    // 状态栏丢到 body，造成“返回后白屏 / 没顶栏”。
+    appLayer.classList.remove("hidden");
+    appLayer.innerHTML = "";
+    ensureCustomCssTags();
+    if (statusBarEl) appLayer.appendChild(statusBarEl);
+    const header = document.createElement("header");
+    header.className = "app-header";
+    // 返回按钮不再单独绑 onclick，统一由 document 上的全局委托处理（见 bindGlobalBack）。
+    header.innerHTML = '<button class="app-back"><svg class="ico"><use href="#i-back"/></svg></button><h2>' + esc(view.title || "") + "</h2>";
+    const body = document.createElement("div");
+    body.className = "app-body";
+    appLayer.appendChild(header);
+    appLayer.appendChild(body);
+    subBackHook = null;
+    try { view.render(body, { closeApp, renderDesktop, island, goBack, setSubBack }); }
+    catch (e) { body.innerHTML = '<div class="empty">页面出错了：' + esc(e.message) + "</div>"; }
+    const dockBtns = document.querySelectorAll(".dock-btn[data-app]");
+    dockBtns.forEach(b => b.classList.toggle("active", b.dataset.app === toId));
+    island(view.title || "", true);
+  }
+
+  // 全局返回按钮：document 上只绑一次委托 + 微任务派发，
+  // 既不会被页面自己的 capture 监听吃掉，也不会被子页面重复绑定覆盖。
+  function bindGlobalBack() {
+    if (document.body.dataset.backBound === "1") return;
+    document.body.dataset.backBound = "1";
+    // 用 pointerdown 而不是 click：聊天消息区等页面会在 capture 阶段用
+    // document click 监听做“点外面就关面板”，会把返回按钮的 click 提前吃掉。
+    // pointerdown 比 click 早一个阶段，返回链不再依赖事件能冒泡到 document。
+    //
+    // 但 pointerdown 只作为“按下标记”：真正派发返回仍然交给 click。
+    // 桌面图标、翻页圆点这类控件用 pointerdown/pointerup 自己实现“短按/长按”，
+    // 它们在 pointerup 里会 stopPropagation + preventDefault，pointerdown 阶段的全局
+    // 委托因此收不到任何事件；同时 click 被 preventDefault 后不再派发，
+    // 于是出现“返回键点了没反应”。这里两条通道都接住：
+    // 干净点击走 click 派发，被页面吃掉的事件由 pointerdown 标记后补发。
+    let backPending = false;
+    function markBack(btn) {
+      // 子页面自己绑了返回处理（如聊天页先回会话列表）时，尊重它的 onclick，不重复退一层。
+      if (typeof btn.onclick === "function") return;
+      // 同一次按下只计一次，避免重复 pointerdown 叠加补发。
+      if (backPending) return;
+      backPending = true;
+      // 微任务里先等本页 onclick 跑完；click 若被页面吞掉，再由定时器补发一次。
+      Promise.resolve().then(() => { if (backPending) fireBack(); });
+      setTimeout(() => { if (backPending) fireBack(); }, 260);
+    }
+    function fireBack() {
+      if (!backPending) return;
+      backPending = false;
+      goBack();
+    }
+    document.addEventListener("pointerdown", function (e) {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const btn = t.closest(".app-back, [data-back]");
+      if (!btn) return;
+      markBack(btn);
+    });
+    // click 阶段兜底：正常点击在 pointerup 之后到达这里，backPending 已被微任务清掉，
+    // 不会双触发；只有 pointerdown 被 stopPropagation 的页面才会走到这一支。
+    document.addEventListener("click", function (e) {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const btn = t.closest(".app-back, [data-back]");
+      if (!btn) return;
+      if (typeof btn.onclick === "function") { backPending = false; return; }
+      // 正常点击：微任务已经派发过（backPending 已清）则不再重复；
+      // 只有 pointerdown 被页面 stopPropagation 的情境才在这里补发。
+      if (backPending) { backPending = false; goBack(); }
+    });
+    // 系统/浏览器返回键：popstate 只绑一次，且只由它驱动一次导航。
+    window.addEventListener("popstate", function () {
+      if (navPop) { navPop = false; return; }
+      if (navDepth > 0) navDepth = 0;
+      goBack();
+    });
+  }
+
   function openApp(id) {
     const view = window.AppViews && window.AppViews[id];
     if (!view) { toast("功能开发中"); return; }
@@ -2551,12 +2867,17 @@
     const header = document.createElement("header");
     header.className = "app-header";
     header.innerHTML = '<button class="app-back"><svg class="ico"><use href="#i-back"/></svg></button><h2>' + esc(view.title || "") + "</h2>";
-    header.querySelector(".app-back").onclick = closeApp;
+    // 返回按钮交给全局委托，这里不再单独绑 onclick，避免被 chat.js 等页面覆盖后失效。
     const body = document.createElement("div");
     body.className = "app-body";
     appLayer.appendChild(header);
     appLayer.appendChild(body);
-    try { view.render(body, { closeApp, renderDesktop, island }); }
+    // 新一次进入 App：清掉上一个页面留下的子页返回钩子，再 push 一条路由记录。
+    // 同一个 App 重复打开不叠加路由层，否则返回要按 N 次才能回桌面。
+    if (routeStack.length && routeStack[routeStack.length - 1].app === id) routeStack.pop();
+    subBackHook = null;
+    navigateTo({ app: id, sub: "" });
+    try { view.render(body, { closeApp, renderDesktop, island, goBack, setSubBack }); }
     catch (e) { body.innerHTML = '<div class="empty">页面出错了：' + esc(e.message) + "</div>"; }
     // Dock 高亮
     const dockBtns = document.querySelectorAll(".dock-btn[data-app]");
@@ -2565,7 +2886,11 @@
     island(view.title || "", true);
   }
 
-  function closeApp() {
+  // 本页 teardown：只清本页的定时器 / ObjectURL / 局部监听与覆盖层。
+  // 全局返回委托与路由栈不在这里动，返回链永远保留。
+  function runPageTeardown(fromId, opts) {
+    opts = opts || {};
+    subBackHook = null;
     // 猫爪盲刮：退出页面时清理定时器与事件句柄，防止泄漏
     if (window.CatScratch) { try { window.CatScratch.teardown(); } catch (e) { } }
     // 咪嗷物流：清理弹层、飞行动画与定时器
@@ -2582,12 +2907,24 @@
     if (window.Perfume) { try { window.Perfume.teardown(); } catch (e) { } }
     // 咪嗷游戏厅：释放页面引用、作废未回来的塔罗请求
     if (window.GameCenter) { try { window.GameCenter.teardown(); } catch (e) { } }
+    // 音乐：停掉轮询与事件监听（播放本身不中断，回到桌面还能继续听）
+    if (window.Music) { try { window.Music.teardown(); } catch (e) { } }
     // 《家》：把自包根节点收回保管，避免随 App 层 innerHTML 清空而丢失
     if (window.HomeAppTeardown) { try { window.HomeAppTeardown.hold(); } catch (e) { } }
+    // 回到桌面才把状态栏归还 body 顶层；App 之间回退时留在 App 层里继续用。
+    if (!opts.keepStatusBar && statusBarEl) document.body.appendChild(statusBarEl);
+  }
+
+  function closeApp() {
+    runPageTeardown("");
+    // 回到桌面即路由栈清空：只清栈，不动全局监听与 navDepth 之外的东西。
+    routeStack.length = 0;
     appLayer.classList.add("hidden");
     appLayer.innerHTML = "";
-    // 状态栏搬回 body 顶层，继续盖在桌面上方
-    if (statusBarEl) document.body.appendChild(statusBarEl);
+    // 退出 App 时把待写的 state（亲密度、聊天分段、参考图元数据）立即落盘，
+    // 不等 120ms 防抖；只写 localStorage，绝不清除任何已有数据。
+    saveNow();
+    // 状态栏已在 runPageTeardown 里归还 body 顶层，继续盖在桌面上方。
     document.querySelectorAll(".dock-btn[data-app]").forEach(b => b.classList.remove("active"));
     // 灵动岛：恢复常态
     island("", false);
@@ -2648,7 +2985,7 @@
   // ---------- 全局导出 ----------
   window.App = {
     get state() { return state; },
-    save, uid, esc, fmtTime, greeting, dateLine, toast, island,
+    save, saveNow, uid, esc, fmtTime, greeting, dateLine, toast, island,
     // 全局主题：读取 / 切换 / 主题清单
     THEMES, themeName, applyTheme, setTheme,
     normalizeVariant, setVariant,
@@ -2658,7 +2995,7 @@
     avatarHTML, userAvatarHTML, userAvatarURL() { return _userAvatarURL; },
     avatarShape, setAvatarShape,
     loadUserAvatar, setUserAvatarFromDataURL, clearUserAvatar,
-    openApp, closeApp, renderDesktop, openSheet, confirmDialog,
+    openApp, closeApp, goBack, navigateTo, setSubBack, renderDesktop, openSheet, confirmDialog,
     // 供模块（如《家》）把自己的图标注册进桌面清单
     setAllApps(list) {
       if (!Array.isArray(list)) return;
@@ -2677,6 +3014,18 @@
     // 联系人（人设）与表情包辅助
     contactName(c) { return (c && (c.remark || c.name)) || "TA"; },
     contact(id) { return (state.contacts || []).find(c => c && c.id === id) || null; },
+    // 亲密度与成长阶段：按角色 id 独立存档，只存数字，大对象一律走 IndexedDB
+    intimacy: {
+      perLevel: INTIMITY_PER_LEVEL,
+      maxLevel: INTIMITY_MAX_LEVEL,
+      dailyCap: INTIMITY_DAILY_CAP,
+      milestones: INTIMITY_MILESTONES,
+      stageOf: intimacyStage,
+      get: getIntimity,
+      add: addIntimacy,
+      takePending: takePendingLevels,
+      mergeLegacy: mergeCoupleIntimacy
+    },
     showPage,
     addScreen, removeScreen, screenCount,
     // 桌面布局（图标自由排序 / 收纳）
@@ -2843,6 +3192,8 @@
 
   async function boot() {
     startStatusBarTimers();
+    // 全局返回入口只绑一次：返回按钮委托 + popstate（系统返回键兜底）
+    bindGlobalBack();
     applyTheme(state.desktop.theme);
     applyCustomCss();
     // 开屏动画：小猫走出 + 爪印 + Mi'ao Phone（splash.js 未加载时静默跳过）
@@ -2891,6 +3242,12 @@
     // 宠物：每次打开小手机时检查是否离家出走（pet.js 未加载时静默跳过）
     if (window.Pet) { try { window.Pet.checkRunaway(); } catch (e) { console.warn("宠物初始化失败", e); } }
   }
+
+  // 页面隐藏/卸载前把待写状态立即落盘：亲密度与聊天分段不能只留在内存里等防抖
+  window.addEventListener("pagehide", saveNow);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") saveNow();
+  });
 
   // ---------- 双屏左右滑动 ----------
   // 只负责横向翻页：全程 passive，绝不调用 preventDefault，纵向滚动完全交给浏览器

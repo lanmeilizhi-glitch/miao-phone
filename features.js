@@ -715,8 +715,34 @@
         A().save();
         onDone && onDone();
         A().toast("已学完《" + card.title + "》");
+        // 学完后自动请 AI 把整本书消化成“设定要点卡”（仅世界书整本；接口未配则静默跳过）
+        if (card.book) digestInto(card, onDone);
       }
     }, 420);
+  }
+  // 请 AI 把一本书消化成要点卡，存回 card.essence；失败不影响已学完状态
+  function digestInto(card, onDone) {
+    if (!window.AI || !window.AI.digestBook) return;
+    if (window.AI.apiBlockReason && window.AI.apiBlockReason(window.App.state)) return;
+    if (card.digesting) return;
+    card.digesting = true;
+    const setSub = txt => {
+      const sub = document.querySelector('.book-card[data-id="' + card.id + '"] .bk-sub');
+      if (sub) sub.textContent = txt;
+    };
+    setSub("TA 正在精读划重点…");
+    window.AI.digestBook(card).then(ess => {
+      card.digesting = false;
+      card.essence = String(ess || "").trim();
+      A().save();
+      A().toast("TA 已划好《" + card.title + "》的重点");
+    }).catch(() => {
+      card.digesting = false;
+      A().save();
+      A().toast("精读没成功，可以进书里手动重试");
+    }).finally(() => {
+      onDone && onDone();
+    });
   }
   // 书本内页：看全文 + 关键词 + 进度。opts.list 决定从哪个书架删除；opts.auto 表示进度只能自动涨（关于你）
   function openBook(book, title, after, opts) {
@@ -737,10 +763,12 @@
       '<div class="bp-headmain"><div class="bp-title">' + esc(book.title) + "</div>" +
       '<div class="bp-sub">' + sub + "</div></div></div>" +
       ((book.keywords || []).length ? '<div class="bp-kw">' + book.keywords.map(k => '<span class="tag">' + esc(k) + "</span>").join("") + "</div>" : '<div class="bp-kw"><span class="tag">' + (auto ? "TA 读完会自己划重点" : "关键词待学习完成") + "</span></div>") +
+      (book.essence ? '<div class="bp-essence"><div class="bp-essence-title">TA 划的重点（聊天时会优先看这份）</div><div class="bp-essence-text">' + esc(book.essence) + "</div></div>" : "") +
       '<div class="bp-text">' + esc(book.content) + "</div>" +
       (auto ? '<p class="p-hint" style="margin-top:12px">这一栏的进度是 TA 自己在读，你按不了。读完会自己划重点，然后每次聊天都记得。</p>' : "") +
       '<div class="row" style="gap:10px;margin-top:14px"><button class="btn ghost" id="bp-back" style="flex:1">返回</button>' +
       (auto ? "" : '<button class="btn ghost" id="bp-learn" style="flex:1">重新学习</button>') +
+      (auto || !book.book ? "" : '<button class="btn" id="bp-digest" style="flex:1">' + (book.essence ? "重新划重点" : "让 TA 精读") + "</button>") +
       '<button class="btn danger" id="bp-del" style="flex:1">删除</button></div></div>';
     body.scrollTop = 0;
     body.querySelector("#bp-back").onclick = () => { after ? after() : A().openApp("persona"); };
@@ -749,6 +777,16 @@
       book.progress = 0; book.learned = false; book.keywords = [];
       A().save(); openBook(book, title, after, opts);
       learnCard(book, () => { const b = document.getElementById("app-layer").querySelector(".app-body"); if (b && b.querySelector("#bp-back")) openBook(book, title, after, opts); });
+    };
+    const digestBtn = body.querySelector("#bp-digest");
+    if (digestBtn) digestBtn.onclick = () => {
+      if (book.digesting) { A().toast("TA 正在读，稍等一下…"); return; }
+      if (window.AI && window.AI.apiBlockReason && window.AI.apiBlockReason(window.App.state)) { A().toast("要先设置接口才能精读"); return; }
+      digestBtn.disabled = true; digestBtn.textContent = "精读中…";
+      digestInto(book, () => {
+        const b = document.getElementById("app-layer") && document.getElementById("app-layer").querySelector(".app-body");
+        if (b && b.querySelector("#bp-back")) openBook(book, title, after, opts);
+      });
     };
     body.querySelector("#bp-del").onclick = () => A().confirmDialog("删除这本“书”？", () => {
       S()[list] = (S()[list] || []).filter(x => x.id !== book.id);
@@ -958,7 +996,8 @@
       // 就绪状态条：缺什么直接说出来
       const status = body.querySelector("#api-status");
       const drawStatus = () => {
-        const reason = window.AI.apiBlockReason(S());
+        // window.AI 可能因为脚本加载顺序/缓存版本还没挂上，这里必须兜底，否则整个接口页会白屏
+        const reason = (window.AI && typeof window.AI.apiBlockReason === "function") ? window.AI.apiBlockReason(S()) : "接口脚本未加载";
         status.style.color = reason ? "#e05555" : "#2f9e5f";
         status.textContent = reason ? "未就绪：" + reason + "（AI 功能已锁定）" : "已就绪：AI 功能可以调用接口";
       };
@@ -974,13 +1013,13 @@
         a.mode = "api";
         A().save();
         drawStatus();
-        const reason = window.AI.apiBlockReason(S());
+        const reason = (window.AI && typeof window.AI.apiBlockReason === "function") ? window.AI.apiBlockReason(S()) : "接口脚本未加载";
         if (reason) { show(false, "已保存，但" + reason + "，AI 功能仍不能运行"); A().toast(reason); }
         else { show(true, "已保存，接口已就绪"); A().toast("已保存"); }
       };
       body.querySelector("#api-test").onclick = async () => {
         readForm(); a.mode = "api"; A().save();
-        const reason = window.AI.apiBlockReason(S());
+        const reason = (window.AI && typeof window.AI.apiBlockReason === "function") ? window.AI.apiBlockReason(S()) : "接口脚本未加载";
         if (reason) { show(false, reason + "，先填好再测"); drawStatus(); return; }
         show(true, "测试中…");
         try { const t = await window.AI.testConnection(); show(true, "通了，回复：" + t); }
@@ -1027,15 +1066,81 @@
           '<button class="btn danger" id="bk-clear" style="width:100%">清空全部</button>' +
           '<input type="file" id="bk-file" accept=".json,application/json" style="display:none"/>' +
           '<p style="color:var(--text-soft);font-size:12px;margin-top:14px">清空只清除这台手机里保存的东西，不会动到别处。</p>';
-        body.querySelector("#bk-export").onclick = () => downloadJSON(s, "xiaoshouji-backup.json");
+        body.querySelector("#bk-export").onclick = () => exportBackup();
         const fi = body.querySelector("#bk-file");
         body.querySelector("#bk-import").onclick = () => fi.click();
-        fi.onchange = () => { const f = fi.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { A().replaceState(JSON.parse(r.result)); A().renderDesktop(); A().toast("已恢复"); draw(); } catch (e) { A().toast("导入失败：" + e.message); } }; r.readAsText(f); };
+        fi.onchange = () => { const f = fi.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => {
+          try {
+            const obj = JSON.parse(r.result);
+            const res = await importBackup(obj);
+            A().renderDesktop();
+            A().toast(res && res.media ? ("已恢复（含 " + res.media + " 项图片）") : "已恢复");
+            draw();
+          } catch (e) { A().toast("导入失败：" + e.message); }
+        }; r.readAsText(f); };
         body.querySelector("#bk-clear").onclick = () => A().confirmDialog("确定清空全部数据？此操作只影响本机，且无法撤销。", () => { A().resetState(); A().renderDesktop(); A().toast("已清空"); draw(); });
       };
       draw();
     }
   };
+
+  /* ============ 备份导出 / 导入（含全局图片：头像/壁纸/表情包/桌面贴图） ============ */
+  // 收集 state 里所有指向 IndexedDB 的图片 key：头像、用户头像、壁纸、表情包、
+  // 桌面贴图/吧唧、照片、联系人头像与聊天图片/表情。导出时一并转成 dataURL，
+  // 导入时再写回 IndexedDB，换手机/清缓存后不会只剩一堆空 key。
+  async function exportBackup() {
+    const A = window.App, s = A.state;
+    A.toast("正在打包备份…");
+    // 收集图片 key（含聊天里的图片/表情包）
+    const keys = [];
+    const seen = Object.create(null);
+    const push = k => { if (typeof k === "string" && k && k !== "none" && !seen[k]) { seen[k] = 1; keys.push(k); } };
+    push(s.avatarKey);
+    if (s.userProfile) push(s.userProfile.avatarKey);
+    if (s.desktop && s.desktop.wallpaper) push(s.desktop.wallpaper.key);
+    (s.stickers || []).forEach(x => x && push(x.key));
+    (s.widgets || []).forEach(w => w && push(w.imgKey));
+    (s.photos || []).forEach(p => p && push(p.key));
+    (s.contacts || []).forEach(c => {
+      if (!c) return;
+      push(c.avatarKey); push(c.bgKey);
+      (c.messages || []).forEach(m => { if (m && (m.kind === "image" || m.kind === "sticker")) push(m.key); });
+    });
+    const media = {};
+    let skipped = 0;
+    for (const k of keys) {
+      try {
+        const blob = await A.mediaGet(k);
+        if (blob) media[k] = await A.blobToDataURL(blob);
+        else skipped++;
+      } catch (e) { skipped++; }
+    }
+    const out = JSON.parse(JSON.stringify(s));
+    out.exportedAt = Date.now();
+    out.media = media;
+    downloadJSON(out, "xiaoshouji-backup-" + new Date().toISOString().slice(0, 10) + ".json");
+    A.toast("已导出 " + Object.keys(media).length + " 项图片" + (skipped ? "（" + skipped + " 项缺失）" : ""));
+  }
+
+  async function importBackup(obj) {
+    const A = window.App;
+    if (!obj || typeof obj !== "object") throw new Error("备份文件格式不对");
+    const clone = JSON.parse(JSON.stringify(obj));
+    const media = (clone.media && typeof clone.media === "object") ? clone.media : null;
+    delete clone.media;
+    delete clone.exportedAt;
+    let restored = 0;
+    if (media) {
+      for (const k of Object.keys(media)) {
+        const durl = media[k];
+        if (typeof durl !== "string" || durl.indexOf("data:") !== 0) continue;
+        try { await A.mediaPut(k, A.dataURLToBlob(durl)); restored++; }
+        catch (e) { /* 单张写回失败不阻塞整体恢复 */ }
+      }
+    }
+    A.replaceState(clone);
+    return { media: restored };
+  }
 
   /* ============ 桌面组件管理 ============ */
   VIEWS.widgets = {

@@ -186,6 +186,28 @@
     box.hidden = false;
   }
 
+  /* ---------- 锁屏小折叠：存放正确解锁密码 ----------
+     默认收起，点标题展开后显示当前生效的 4 位密码；每次展开都重新同步一次会话，
+     保证 Ta 在聊天里改过密码后这里显示的也是最新码。 */
+  let foldOpen = false;
+  function foldEl() { return document.getElementById("pc-pass-fold"); }
+  function foldValue() { return document.getElementById("pc-pass-value"); }
+  function renderFoldValue() {
+    const v = foldValue();
+    if (!v) return;
+    const p = resyncBeforeTry();
+    v.textContent = p ? String(p).split("").join(" ") : "----";
+  }
+  function toggleFold() {
+    const f = foldEl();
+    if (!f) return;
+    foldOpen = !foldOpen;
+    f.classList.toggle("is-open", foldOpen);
+    const btn = f.querySelector(".pc-fold-head");
+    if (btn) btn.setAttribute("aria-expanded", foldOpen ? "true" : "false");
+    if (foldOpen) renderFoldValue();
+  }
+
   /* ---------- 状态栏时间：桌面与锁屏共用真实时间 ---------- */
   function tickClock() {
     const d = new Date();
@@ -287,7 +309,9 @@
     if (code.length === CODE_LEN) setTimeout(() => { if (!unlocked) tryUnlock(); }, 160);
   }
 
-  /* ---------- 被抓（偷偷破解） ---------- */
+  /* ---------- 被抓（偷偷破解） ----------
+     25% 概率被逮到；没逮到则随机猜中或猜错，猜中直接解锁桌面 */
+  const HACK_CAUGHT_RATE = 0.25;
   function showCaught() {
     const el = document.getElementById("pc-caught");
     if (!el) return;
@@ -298,6 +322,18 @@
       renderDots();
       setHint("请输入四位数字密码", false);
     }, 2200);
+  }
+  function tryHack() {
+    ensurePasscode();
+    if (Math.random() < HACK_CAUGHT_RATE) { showCaught(); return; }
+    if (Math.random() < 0.5) {
+      setHint("瞎猜居然猜对了…", false);
+      setTimeout(doUnlock, 400);
+    } else {
+      shakeDots();
+      setHint("破解失败，什么都没试出来", true);
+      setTimeout(() => { renderDots(); }, 260);
+    }
   }
   /* ---------- 向 Ta 索要密码：不再只弹 Toast，而是真的回主聊天开口 ----------
      1) 收起查手机（锁屏 + 桌面 + 弹窗）
@@ -671,9 +707,12 @@
         const btn = e.target.closest ? e.target.closest("[data-action]") : null;
         if (!btn || !actions.contains(btn)) return;
         if (btn.dataset.action === "ask") askPasscode();
-        else if (btn.dataset.action === "hack") showCaught();
+        else if (btn.dataset.action === "hack") tryHack();
       });
     }
+    const fold = document.getElementById("pc-fold-head");
+    if (fold) fold.addEventListener("click", toggleFold);
+
     const exit = document.getElementById("pcd-exit");
     if (exit) exit.addEventListener("click", close);
 
@@ -717,6 +756,12 @@
     if (caught) caught.hidden = true;
     renderDots();
     setHint("请输入四位数字密码", false);
+    // 每次重新进入锁屏都把折叠收起，避免一眼看到密码
+    foldOpen = false;
+    const f = foldEl();
+    if (f) f.classList.remove("is-open");
+    const fb = document.querySelector("#pc-pass-fold .pc-fold-head");
+    if (fb) fb.setAttribute("aria-expanded", "false");
     showLock();
     renderOwner();
     startClock();
